@@ -1026,11 +1026,17 @@ impl Engine {
                         }
                         active = true;
                         {
-                            let b = j.prog.lock().unwrap().bytes.load(Relaxed);
+                            let (b, total) = {
+                                let p = j.prog.lock().unwrap();
+                                (p.bytes.load(Relaxed), p.total)
+                            };
                             let mut s = j.st.lock().unwrap();
                             let dt = s.last_tick.elapsed().as_secs_f64().max(0.001);
                             let inst = b.saturating_sub(s.last_bytes) as f64 / dt;
-                            s.speed = if s.speed == 0.0 {
+                            // Todos os bytes já passaram: falta só conferir o hash. Sem velocidade a mostrar.
+                            s.speed = if b >= total {
+                                0.0
+                            } else if s.speed == 0.0 {
                                 inst
                             } else {
                                 s.speed * 0.6 + inst * 0.4
