@@ -48,7 +48,7 @@ O nome do arquivo precisa ser o nome do asset (`renandrop-linux-x86_64`, `renand
 
 A versão do app é a de `app/version.json` (sobe com `scripts/build.sh`; o `release.yml` recusa versão que não seja maior que a última tag).
 
-**A. Pelo workflow** (Actions > Release > Run workflow; só dispara à mão, nunca em push ou PR). Compila Linux (ubuntu-22.04) e Windows, assina com o segredo, confere com a chave embutida e cria o release com `renandrop-linux-x86_64`, `.sig`, `renandrop-windows-x86_64.exe`, `.sig`, `RenanDrop.apk` (se houver keystore) e `SHA256SUMS`. A opção "rascunho" cria o release sem torná-lo visível para o atualizador; fora da `main` só rascunho é aceito.
+**A. Pelo workflow** (roda sozinho a cada push na `main` e publica só quando a versão de `app/version.json` é maior que a última tag; sem versão nova, pula. Também dá para disparar à mão em Actions > Release > Run workflow). Compila Linux (ubuntu-22.04) e Windows, assina com o segredo, confere com a chave embutida e cria o release com `renandrop-linux-x86_64`, `.sig`, `renandrop-windows-x86_64.exe`, `.sig`, `RenanDrop.apk` (se houver keystore) e `SHA256SUMS`. A opção "rascunho" cria o release sem torná-lo visível para o atualizador; fora da `main` só rascunho é aceito.
 
 **B. À mão** (assina e confere só o Linux; para `--publicar` é obrigatório informar `RENANDROP_WIN_EXE`, senão os apps do Windows mostram erro de atualização; o APK é opcional):
 
