@@ -16,7 +16,7 @@ Rode da raiz do repositório. Sempre filtre a saída. `/home` costuma estar quas
 5. **Configurações**: mudar o tema aplica na hora; clicar no fundo escuro com alteração abre "Descartar alterações?"; Descartar reverte o tema; salvar persiste.
 6. **Versão**: canto inferior direito `v<versão> · dd/mm/aaaa HH:mm` em todas as telas, sem cobrir botões. `app/version.json`, `app/Cargo.toml`, `app/tauri.conf.json` e `Cargo.lock` com a mesma versão.
 7. **RAM parado** (release, `--hidden`): `ps -o rss= -p <pid>` somando os processos filhos (`pgrep -P`); meta < 50 MB. Com janela aberta mede-se à parte e diz-se no PR.
-8. **Integração**: sem `--no-integration`, em HOME temporário (`HOME=<tmp> XDG_DATA_HOME=...`), o `renandrop.nemo_action` deve existir com `Exec="…/renandrop" --send %F`. Windows: `cargo check -p renandrop --target x86_64-pc-windows-msvc` (sem toolchain, vai como "não provado").
+8. **Integração**: sem `--no-integration`, em HOME temporário (`HOME=<tmp> XDG_DATA_HOME=...`), o `renandrop.nemo_action` deve existir com `Exec="…/renandrop" --send %F`. Windows: `PATH=<dir com llvm-rc falso>:$PATH cargo clippy -p renandrop --target x86_64-pc-windows-msvc --examples -- -D warnings` (o `tauri-winres` exige `llvm-rc`; um script que só faz `touch` no arquivo de `/fo` basta para check, que não linka).
 
 9. **Atualizações** (bloco "Atualizações" nas configurações, engrenagem com ponto de aviso): `cargo test -p renandrop` (10 testes do atualizador). Teste real em build debug com `RENANDROP_UPDATE_URL=file://<latest.json falso>` e `RENANDROP_UPDATE_PUBKEY=<chave de TESTE>`; o fluxo completo está em `verificar-release`. A opção "Procurar atualizações automaticamente" persiste; com instalação em curso Cancelar/Salvar/✕/clique fora não fecham.
 10. **Pastas liberadas** (Configurações › Pastas liberadas e item "Pode navegar nas pastas liberadas" no ⋯ do aparelho pareado): com uma pasta FICTÍCIA no scratchpad e um `renandrop-cli serve` como "celular" (comandos `roots <pcId>`, `ls <pcId> <rootId> [caminho]`, `pull <pcId> <rootId> <caminho>`):
@@ -26,12 +26,13 @@ Rode da raiz do repositório. Sempre filtre a saída. `/home` costuma estar quas
    - liberar a pasta do perfil ou uma de dentro dele é recusado; liberar uma pasta acima do perfil esconde o perfil da listagem.
    xdotool perde letras ao digitar caminhos longos sob Xvfb: use o seletor por cliques ou o CLI.
 
-10. **Gaveta da borda** (só X11; `app/src/edge.rs`, `app/ui/edge.*`; desenho em `docs/borda-da-tela.md`):
+10. **Gaveta da borda** (Linux X11 em GTK `app/src/edge/ui.rs`; Windows em Direct2D `app/src/edge/win.rs`; lógica comum em `app/src/edge/common.rs`; desenho em `docs/borda-da-tela.md`):
+    - Windows: não há como rodar aqui. Push e leia o job `gaveta da borda (Windows, ponta a ponta)` do CI (`scripts/e2e-gaveta-windows.py` + `app/examples/win_drag.rs`, arraste OLE real); artefato com prints, logs e `resultado.json` (`gh run download <id>`). Esperado: todos os cenários `ok`, SHA igual, "fora" com `DROPEFFECT_NONE`.
     - Receptor com `--no-edge` (senão as duas instâncias abrem gaveta) e, para ver a confirmação, `"auto_accept": false` no `config.json` do perfil dele. Precisa de um gerenciador de janelas (`metacity`) no Xvfb.
     - Fonte de arraste: uma janela GTK com `drag_source_set` e `text/uri-list` (ou o Nemo); `xdotool mousedown 1`, mover em passos e ir até `x = largura-3`. A faixa (6 px) só "entra" com movimento depois de aparecer: mexa 2 px algumas vezes em cima dela.
-    - A gaveta é pré-carregada escondida quando o app abre (a página leva de 5 a 20 s no Xvfb): espere uns 30 s depois de subir o emissor; daí em diante ela abre na hora. Ela existe sempre como janela X escondida, então conte só as visíveis: `xdotool search --onlyvisible --name 'enviar para'`.
+    - A gaveta GTK é criada escondida quando o app abre e abre na hora. Ela existe sempre como janela X, então conte só as visíveis.
     - Esperado: faixa → gaveta "Enviar para <arquivo>" só com pareados → "Soltar para enviar" no cartão → soltar → "Confirme no <aparelho>" → Aceitar no receptor → "N% · X MB/s" com barra → "Entregue ✓" verde → janela some ~2,5 s depois (`--onlyvisible` vazio). Hash igual no `--recv` do receptor.
-    - Borda: um segundo arraste abre limpo (sem o envio anterior); arraste curto e arraste logo depois de abrir o app (página ainda carregando) não deixam faixa na tela; RAM parada pela soma do PSS (`/proc/<pid>/smaps_rollup`) do PID guardado ao subir e dos filhos WebKit; soltar fora dos cartões não envia; aparelho fora do ar aparece apagado e não aceita.
+    - Borda: um segundo arraste abre limpo (sem o envio anterior); arraste curto e arraste logo depois de abrir o app (página ainda carregando) não deixam faixa na tela; RAM parada pelo PSS (`/proc/<pid>/smaps_rollup`) do PID guardado ao subir (sem filhos WebKit; ~26 MB em debug); soltar fora dos cartões não envia; aparelho fora do ar aparece apagado e não aceita.
     - Com a gaveta fechada, a RAM parado (item 7) não muda.
 
 Imprima prints com `import -window root`. Falha de pareamento ou hash: capture o log (`<perfil>/../*.log`) antes de afirmar causa.
