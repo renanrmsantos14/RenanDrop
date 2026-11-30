@@ -85,8 +85,8 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Shell::{DragQueryFileW, SHCreateMemStream, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
-    GetSystemMetrics, KillTimer, PostMessageW, RegisterClassW, SendMessageW, SetTimer,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, UpdateLayeredWindow, HC_ACTION, MSG,
+    GetSystemMetrics, KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SendMessageW, SetTimer,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, UpdateLayeredWindow, HC_ACTION, IDC_ARROW, MSG,
     MSLLHOOKSTRUCT, SM_CXDRAG, SM_CYDRAG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, ULW_ALPHA, WH_MOUSE_LL, WINDOW_EX_STYLE, WM_APP, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCACTIVATE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
@@ -185,6 +185,8 @@ fn run(app: AppHandle) -> windows::core::Result<()> {
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: inst.into(),
+            // Sem cursor na classe, o ponteiro sobre o painel ficaria com o formato anterior.
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
             lpszClassName: class,
             ..Default::default()
         });
@@ -759,8 +761,9 @@ impl Drawer {
     fn timer(&mut self, id: usize) {
         match id {
             PULSE => self.pulse_tick(),
+            // Um tique atrasado depois de recolher não pode mostrar o painel de novo.
             SLIDE => {
-                if self.place() {
+                if !self.open || self.place() {
                     self.cancel(SLIDE);
                 }
             }
@@ -860,21 +863,18 @@ impl Drawer {
         p.online.then(|| p.id.clone())
     }
 
-    /// Opacidade da faixa: pulsa entre 100% e 55% a cada 1,6 s, como no Linux.
-    fn alpha(&self) -> u8 {
-        if self.open {
-            return 255;
-        }
-        let t = self.pulse.elapsed().as_secs_f32() / 1.6;
-        let dip = (1.0 - (t * std::f32::consts::TAU).cos()) / 2.0;
-        ((1.0 - 0.45 * dip) * 255.0) as u8
-    }
-
+    /// Opacidade da faixa: pulsa entre 100% e 55% a cada 1,6 s, como no Linux; fixa com o painel aberto.
     fn blend(&self) -> BLENDFUNCTION {
+        let t = self.pulse.elapsed().as_secs_f32() / 1.6;
+        let dip = if self.open {
+            0.0
+        } else {
+            (1.0 - (t * std::f32::consts::TAU).cos()) / 2.0
+        };
         BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: self.alpha(),
+            SourceConstantAlpha: ((1.0 - 0.45 * dip) * 255.0) as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         }
     }
