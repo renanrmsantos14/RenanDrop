@@ -1,0 +1,36 @@
+# Gaveta da borda no Windows
+
+- Nível: 2 (plataforma nova, Win32/OLE, teste em outra máquina)
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefa 1 (gaveta Windows) · sozinho
+- Branch e PR: feat/gaveta-windows · ainda não
+- Protótipo: sem protótipo (mesmo visual da gaveta GTK do Linux)
+- Go: 30/11/2026 10:17 por Renan (card)
+- PROD: ainda não
+- Atualizado: 30/11/2026 10:17
+
+## Decisões
+| Data | Decisão | Por quê | Quem decidiu |
+|---|---|---|---|
+| 30/11/2026 | Detecção por gancho de mouse (`WH_MOUSE_LL`) | Barato, igual ao Linux, sem janela permanente | Renan |
+| 30/11/2026 | Só arquivos reais (Explorer); anexo do Outlook depois | Arquivo virtual exige gravar temporário | Renan |
+| 30/11/2026 | Não usar o notebook Betinhos-Renan; prova no runner Windows do Actions | Pedido do Renan | Renan |
+| 30/11/2026 | Desenho em Direct2D/DirectWrite + `UpdateLayeredWindow`, sem WebView | Padrão de overlay nativo no Windows; mesma linha da gaveta GTK | Claude (assumido) |
+
+## Tarefas e provas
+| # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
+|---|---|---|---|---|---|---|
+| 1 | Lógica compartilhada (`edge/common.rs`) + gaveta Windows (`edge/win.rs`): gancho, janela, `IDropTarget`, desenho, estados | — | 1–4 e 6 | `cargo check --target x86_64-pc-windows-msvc`, clippy; CI Linux verde (cenário 5) | Opus | pendente |
+| 2 | Teste ponta a ponta no runner Windows: ajudante que faz `DoDragDrop` real de um arquivo com `SendInput`, receptor CLI pareado, prints e SHA-256 | 1 | 1–4, 6 | job `windows-e2e` verde, prints como artefato | Sonnet | pendente |
+| 3 | Doc (`docs/borda-da-tela.md`, seções Windows, 7, 9, 10) e prints no PR | 2 | — | revisão | Sonnet | pendente |
+
+## Ações críticas (só nível 3)
+| # | Ação | Alvo real (ambiente, tabela, registros) | Simulação | Backup conferido | Plano de volta | Executada em |
+|---|---|---|---|---|---|---|
+
+## Pendências e fora de escopo
+- Arquivo virtual (Outlook), macOS, Wayland, configuração de lado/monitor.
+- Prova em Windows real (notebook) fica com o Renan.
+
+## Retro
+-
