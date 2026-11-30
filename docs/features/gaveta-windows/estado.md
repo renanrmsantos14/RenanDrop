@@ -3,7 +3,7 @@
 - Nível: 2 (plataforma nova, Win32/OLE, teste em outra máquina)
 - Etapa: 7 de 7 Entregar
 - Próximo passo: QA no Windows real e merge do PR · com você
-- Branch e PR: feat/gaveta-windows · ainda não
+- Branch e PR: feat/gaveta-windows · https://github.com/renanrmsantos14/RenanDrop/pull/14
 - Protótipo: sem protótipo (mesmo visual da gaveta GTK do Linux)
 - Go: 30/11/2026 10:17 por Renan (card)
 - PROD: ainda não
