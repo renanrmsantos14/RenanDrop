@@ -613,11 +613,12 @@ fn main() {
     let profile = args.profile.clone().unwrap_or_else(default_profile_dir);
     let exe = std::env::current_exe().unwrap_or_default();
     let ctrl_port = args.ctrl_port.unwrap_or(control::DEFAULT_PORT);
-    updater::cleanup_old(&exe);
     if args.relaunch {
         // Veio de uma atualização: o processo anterior ainda está saindo e segura a porta.
         control::wait_free(ctrl_port, std::time::Duration::from_secs(15));
     }
+    // Só depois da espera: no Windows o `.old` é o executável do processo anterior até ele sair.
+    updater::cleanup_old(&exe, if args.relaunch { 20 } else { 1 });
 
     // Sem token gravado o canal de controle fica desligado: token vazio aceitaria qualquer processo.
     let token = control::token(&profile).ok();

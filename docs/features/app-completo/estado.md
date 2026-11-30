@@ -53,7 +53,15 @@
 - Não provado: build e troca do executável num Windows real (incluindo `curl.exe`), chamada real à API do GitHub (TLS, limite de taxa), o `release.yml` rodando (inclusive assinatura do APK no CI), laço real de 6 h, atualização do APK (manual neste bloco).
 - Desvio da especificação: a assinatura cobre versão + nome do asset + SHA-256 do binário (não só o conteúdo), então `sign` e `verify` exigem `--version`.
 
+## Provas dos releases v0.0.3 e v0.0.4 (30/11/2026)
+- `release.yml` rodou duas vezes (rascunho → publicado): Linux, Windows, APK assinado, `.sig` e `SHA256SUMS`. Hashes, assinaturas ed25519 e certificado do APK conferidos nos arquivos baixados do release.
+- Autoupdate real 0.0.3 → 0.0.4 pela API do GitHub:
+  - Linux (Xvfb, perfil isolado): "Procurar agora" achou a 0.0.4, "Instalar e reiniciar" trocou o binário (SHA-256 igual ao do release) e reabriu em `v0.0.4`.
+  - Windows 11 (notebook, perfil isolado, cliques por UI Automation): mesma prova, `.exe` trocado com SHA-256 igual ao do release, relançado com `--relaunch` em `v0.0.4`. RAM parada: exe ~30 MB de Working Set (6 MB privados) + renderer WebView2 ~70 MB (27 MB privados).
+- Achados do Windows: o `.old` não era apagado no relançamento (a limpeza rodava antes de esperar o processo antigo sair; corrigido); `--profile` não isola a pasta do WebView2 (`%LOCALAPPDATA%\com.renanrmsantos14.renandrop\EBWebView`), só importa para testes com várias instâncias.
+- RAM no Linux, escondido na bandeja, 45 s após abrir (PSS, Xvfb): v0.0.3 59 MB, v0.0.4 66 MB (igual com `--no-edge`). Acima da meta de 50 MB; a medição de 37–52 MB do bloco 2 era com a janela fechada depois de aberta.
+
 ## Pendências
 - Instalar o APK num aparelho e rodar o roteiro da skill `verificar-app-android`.
-- Cadastrar no GitHub os segredos `RELEASE_ED25519_KEY` e `ANDROID_*` (ver `docs/release.md`) e fazer backup da chave privada.
-- Primeiro release de verdade: rodar o workflow como rascunho antes (a primeira execução do `release.yml` ainda não aconteceu).
+- Backup de `~/.config/RenanDrop-android/` e `~/.config/RenanDrop-release/` num cofre.
+- Investigar a RAM parada no Linux (59–66 MB PSS escondido) contra a meta de 50 MB.
