@@ -1,4 +1,4 @@
-//! Gaveta da borda da tela (só Linux X11).
+//! Gaveta da borda da tela (Linux X11 e Windows; no macOS e em Wayland não faz nada).
 //!
 //! Enquanto qualquer programa arrasta algo, uma faixa fina aparece na borda direita do monitor
 //! onde o arraste começou. Ao chegar nela a faixa vira a gaveta com os aparelhos pareados; soltar
@@ -10,18 +10,28 @@
 //!
 //! A gaveta é uma janela GTK nativa (`edge/ui.rs`), no mesmo processo e sem WebView: abre na hora
 //! e custa poucos MB, contra ~100 MB de uma página pré-carregada (docs/borda-da-tela.md, seção 7).
+//!
+//! No Windows (`edge/win.rs`) a detecção é um gancho de mouse de baixo nível (só botão e posição) e
+//! a gaveta é uma janela Win32 em camadas desenhada com Direct2D. Textos, cores e o estado dos
+//! envios ficam em `edge/common.rs`, os mesmos nas duas.
 
 use renandrop_core::engine::Event;
 use tauri::AppHandle;
 
+#[cfg(any(target_os = "linux", windows))]
+mod common;
 #[cfg(target_os = "linux")]
 mod ui;
+#[cfg(windows)]
+mod win;
 
-/// Liga a detecção. Em Wayland, Windows e macOS não faz nada (veja docs/borda-da-tela.md).
+/// Liga a detecção. Em Wayland e macOS não faz nada (veja docs/borda-da-tela.md).
 pub fn spawn(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     x11::spawn(app.clone());
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    win::spawn(app.clone());
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = app;
 }
 
@@ -38,7 +48,12 @@ pub fn on_event(app: &AppHandle, ev: &Event) {
             _ => Ok(()),
         };
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let _ = app;
+        win::on_event(ev);
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = (app, ev);
 }
 

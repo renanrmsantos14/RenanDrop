@@ -20,7 +20,7 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
-| 1 | Lógica compartilhada (`edge/common.rs`) + gaveta Windows (`edge/win.rs`): gancho, janela, `IDropTarget`, desenho, estados | — | 1–4 e 6 | `cargo check --target x86_64-pc-windows-msvc`, clippy; CI Linux verde (cenário 5) | Opus | pendente |
+| 1 | Lógica compartilhada (`edge/common.rs`) + gaveta Windows (`edge/win.rs`): gancho, janela, `IDropTarget`, desenho, estados | — | 1–4 e 6 | `cargo check --target x86_64-pc-windows-msvc`, clippy; CI Linux verde (cenário 5) | Opus | passou (check cruzado: clippy Windows e Linux, fmt, 13 testes; não rodou em Windows real) |
 | 2 | Teste ponta a ponta no runner Windows: ajudante que faz `DoDragDrop` real de um arquivo com `SendInput`, receptor CLI pareado, prints e SHA-256 | 1 | 1–4, 6 | job `windows-e2e` verde, prints como artefato | Sonnet | pendente |
 | 3 | Doc (`docs/borda-da-tela.md`, seções Windows, 7, 9, 10) e prints no PR | 2 | — | revisão | Sonnet | pendente |
 
