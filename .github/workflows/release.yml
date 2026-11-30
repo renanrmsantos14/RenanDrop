@@ -1,8 +1,9 @@
 name: Release
 
-# Roda a cada push na main e publica só se app/version.json tiver versão maior que a última tag
-# (o PR sobe a versão com scripts/bump-version.py); sem versão nova, pula sem erro.
-# Também dá para disparar à mão (Actions > Release > Run workflow), inclusive como rascunho.
+# Merge na main que mexe no app (PC, núcleo ou Android) publica sozinho: o job versao sobe o PATCH
+# (scripts/bump-version.py; o Android só se android/ mudou desde a última tag), grava o commit
+# "chore(release)" na main e os demais compilam e publicam a partir dele. Docs e CI não disparam.
+# À mão (Actions > Release > Run workflow, na main) força uma versão nova do mesmo jeito.
 # Segredos (cadastrados na interface do GitHub, nunca no arquivo): ver docs/release.md.
 #   RELEASE_ED25519_KEY      chave privada de assinatura do app do PC (hex, 64 caracteres)
 #   ANDROID_KEYSTORE_B64     keystore .jks em base64        (opcional: sem eles o APK é pulado)
@@ -10,12 +11,8 @@ name: Release
 on:
   push:
     branches: [main]
+    paths: [app/**, core/**, android/**, Cargo.toml, Cargo.lock]
   workflow_dispatch:
-    inputs:
-      rascunho:
-        description: "Criar como rascunho (não aparece para o atualizador; revise e publique na interface)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -30,52 +27,49 @@ env:
 jobs:
   versao:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       versao: ${{ steps.v.outputs.versao }}
+      sha: ${{ steps.v.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
-      - name: Versão do build (app/version.json, já com o PATCH subido por scripts/build.sh)
+      - name: Subir a versão e gravar na main
         id: v
-        env:
-          RASCUNHO: ${{ inputs.rascunho }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          versao=$(python3 -c "import json; print(json.load(open('app/version.json'))['version'])")
-          grep -q "^version = \"$versao\"" app/Cargo.toml || { echo "::error::app/Cargo.toml não está na versão $versao (rode scripts/build.sh)"; exit 1; }
-          grep -q "\"version\": \"$versao\"" app/tauri.conf.json || { echo "::error::app/tauri.conf.json não está na versão $versao"; exit 1; }
-          if [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$RASCUNHO" != "true" ]; then
-            echo "::error::release definitivo só a partir da main (esta é $GITHUB_REF); use rascunho para testar"; exit 1
-          fi
-          # A versão embutida no binário tem de ser maior que a última tag, senão o atualizador entra em laço.
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::release só a partir da main (esta é $GITHUB_REF)"; exit 1; }
           ultima=$(git tag -l 'v*' --sort=-v:refname | head -n1)
+          python3 scripts/bump-version.py
+          if [ -z "$ultima" ] || ! git diff --quiet "$ultima" HEAD -- android; then
+            python3 scripts/bump-version.py --android
+          fi
+          cargo update -w
+          versao=$(python3 -c "import json; print(json.load(open('app/version.json'))['version'])")
+          # A versão embutida no binário tem de ser maior que a última tag, senão o atualizador entra em laço.
           if [ -n "$ultima" ]; then
-            if ! python3 - "$versao" "${ultima#v}" <<'PY'
-          import sys
-          nova, antiga = (tuple(int(p) for p in v.split(".")) for v in sys.argv[1:3])
-          if nova <= antiga:
-              sys.exit(1)
-          PY
-            then
-              # Push sem versão nova: nada a publicar. À mão, é engano de quem disparou.
-              [ "$GITHUB_EVENT_NAME" = "push" ] && { echo "::notice::versão $versao não é maior que $ultima; sem release"; exit 0; }
-              echo "::error::a versão $versao não é maior que a última tag $ultima; rode scripts/bump-version.py e faça commit"; exit 1
-            fi
+            python3 -c "import sys; a,b=(tuple(map(int,v.split('.'))) for v in sys.argv[1:]); sys.exit(a<=b)" "$versao" "${ultima#v}" \
+              || { echo "::error::a versão $versao não é maior que a última tag $ultima"; exit 1; }
           fi
-          if gh release view "v$versao" >/dev/null 2>&1; then
-            [ "$GITHUB_EVENT_NAME" = "push" ] && { echo "::notice::o release v$versao já existe"; exit 0; }
-            echo "::error::o release v$versao já existe"; exit 1
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "chore(release): versão $versao [skip ci]"
+          # O push com o token do Actions não dispara outro workflow (sem laço).
+          git pull -q --rebase origin main
+          git push -q origin HEAD:main
           echo "versao=$versao" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   linux:
     needs: versao
-    if: needs.versao.outputs.versao != ''
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.versao.outputs.sha }}
       - name: Dependências do Tauri
         run: |
           sudo apt-get update
@@ -97,10 +91,11 @@ jobs:
 
   windows:
     needs: versao
-    if: needs.versao.outputs.versao != ''
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.versao.outputs.sha }}
       - uses: Swatinem/rust-cache@v2
       - name: Compilar
         run: cargo build --release --locked -p renandrop
@@ -117,7 +112,6 @@ jobs:
 
   android:
     needs: versao
-    if: needs.versao.outputs.versao != ''
     runs-on: ubuntu-latest
     env:
       KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -135,6 +129,8 @@ jobs:
             echo "tem=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.versao.outputs.sha }}
         if: steps.ks.outputs.tem == 'true'
       - uses: actions/setup-java@v4
         if: steps.ks.outputs.tem == 'true'
@@ -163,10 +159,11 @@ jobs:
   # Compila a ferramenta de assinatura em paralelo com os apps, fora do caminho crítico.
   cli:
     needs: versao
-    if: needs.versao.outputs.versao != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.versao.outputs.sha }}
       - uses: Swatinem/rust-cache@v2
       - name: Compilar o renandrop-cli (só o núcleo)
         run: cargo build --release --locked -p renandrop-core --bin renandrop-cli
@@ -178,13 +175,13 @@ jobs:
 
   publicar:
     needs: [versao, linux, windows, android, cli]
-    if: ${{ !cancelled() && needs.versao.result == 'success' && needs.versao.outputs.versao != '' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.cli.result == 'success' && needs.android.result != 'failure' }}
+    if: ${{ !cancelled() && needs.versao.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.cli.result == 'success' && needs.android.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       VERSAO: ${{ needs.versao.outputs.versao }}
-      RASCUNHO: ${{ inputs.rascunho }}
+      SHA: ${{ needs.versao.outputs.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/download-artifact@v4
@@ -215,8 +212,6 @@ jobs:
           [ -f RenanDrop.apk ] && binarios+=(RenanDrop.apk)
           sha256sum "${binarios[@]}" > SHA256SUMS
           arquivos=("${binarios[@]}" renandrop-linux-x86_64.sig renandrop-windows-x86_64.exe.sig SHA256SUMS)
-          extra=()
-          [ "$RASCUNHO" = "true" ] && extra+=(--draft)
           gh release create "v$VERSAO" "${arquivos[@]}" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "RenanDrop $VERSAO" --generate-notes "${extra[@]}"
+            --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "RenanDrop $VERSAO" --generate-notes
