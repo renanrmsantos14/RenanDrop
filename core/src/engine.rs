@@ -952,6 +952,10 @@ impl Engine {
             .iter()
             .find(|j| j.id == job_id && j.dir == "send")
             .ok_or_else(|| anyhow!("envio não encontrado"))?;
+        // Download puxado pelo aparelho (id "p…", ver `run_pull`): repetir viraria um envio que ele não pediu.
+        if j.id.starts_with('p') {
+            bail!("este download foi pedido pelo aparelho; baixe de novo por ele");
+        }
         if !is_final(j.st.lock().unwrap().state) {
             bail!("o envio ainda está em andamento");
         }

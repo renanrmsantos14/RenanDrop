@@ -475,12 +475,21 @@ class Node private constructor(
     /** Baixa um arquivo de uma pasta liberada para a pasta de recebidos; aparece em [transfers] como recebimento. */
     fun pull(peerId: String, root: String, path: String, size: Long): String {
         val peer = peer(peerId) ?: throw IllegalArgumentException("aparelho não pareado")
-        val job = Job("d${seq.getAndIncrement()}", Direction.RECV, peerId, peer.name, size, path.substringAfterLast('/'), 1, TransferState.CONNECTING)
+        val job = Job("d${seq.getAndIncrement()}", Direction.RECV, peerId, peer.name, size, path.substringAfterLast('/'), 1, TransferState.QUEUED)
         synchronized(jobs) { jobs.add(job) }
         emit(NodeEvent.Transfer(job.info()))
-        spawn("rd-pull") { runPull(job, peer, root, path) }
+        // O PC aceita um download por vez deste aparelho: os demais esperam na fila em vez de falhar.
+        spawn("rd-pull") {
+            synchronized(pullLock) {
+                if (job.cancelRequested) return@spawn setState(job, TransferState.CANCELLED, null)
+                setState(job, TransferState.CONNECTING)
+                runPull(job, peer, root, path)
+            }
+        }
         return job.id
     }
+
+    private val pullLock = Any()
 
     private fun runPull(job: Job, peer: PairedPeer, root: String, path: String) {
         var t: RecvTransfer? = null

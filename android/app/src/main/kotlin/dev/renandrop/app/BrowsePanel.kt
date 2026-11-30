@@ -97,7 +97,7 @@ class BrowsePanel(ctx: Context, private val ui: Ui, private val engine: Engine, 
             all.isEmpty() && r == null -> "O PC ainda não liberou nenhuma pasta. No PC: Configurações › Pastas liberadas."
             all.isEmpty() -> "Pasta vazia."
             shown.isEmpty() -> "Nada encontrado para “${q.trim()}”."
-            truncated -> "Mostrando só os primeiros ${entries.size} itens; use a busca."
+            truncated -> "Mostrando só os primeiros ${entries.size} itens desta pasta (pastas primeiro)."
             else -> ""
         }
         ui.visible(status, status.text.isNotEmpty())

@@ -230,14 +230,14 @@ fn main() {
                     println!("{}", serde_json::json!({"type":"roots","roots":r}));
                 }
                 "ls" => {
-                    let (e, t) = eng.remote_list(arg(1), arg(2), arg(3))?;
+                    let (e, t) = eng.remote_list(arg(1), arg(2), &rest(3))?;
                     println!(
                         "{}",
                         serde_json::json!({"type":"listing","entries":e,"truncated":t})
                     );
                 }
                 "pull" => {
-                    let n = eng.remote_pull(arg(1), arg(2), arg(3))?;
+                    let n = eng.remote_pull(arg(1), arg(2), &rest(3))?;
                     println!("{}", serde_json::json!({"type":"pulled","bytes":n}));
                 }
                 "quit" => {

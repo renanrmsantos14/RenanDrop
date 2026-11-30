@@ -329,7 +329,8 @@ function transferRow(t) {
   ];
   const btns = [];
   if (active) btns.push(h("button", { class: "btn small", text: "Cancelar", onclick: () => call("cancel", { id: t.id }) }));
-  if (t.finished && t.dir === "send" && t.state !== "done") btns.push(h("button", { class: "btn small", text: "Tentar de novo", onclick: async () => { if ((await call("retry", { id: t.id })) !== undefined) { S.snap.transfers = S.snap.transfers.filter((x) => x.id !== t.id); renderQueue(); } } }));
+  // Downloads puxados pelo aparelho (id "p…") não se repetem daqui: virariam um envio não pedido.
+  if (t.finished && t.dir === "send" && t.state !== "done" && !t.id.startsWith("p")) btns.push(h("button", { class: "btn small", text: "Tentar de novo", onclick: async () => { if ((await call("retry", { id: t.id })) !== undefined) { S.snap.transfers = S.snap.transfers.filter((x) => x.id !== t.id); renderQueue(); } } }));
   if (t.finished && t.dir === "recv" && t.state === "done" && t.path) {
     btns.push(h("button", { class: "btn small", text: "Abrir", onclick: () => call("open_path", { path: t.path }) }),
       h("button", { class: "btn small", text: "Mostrar na pasta", onclick: () => call("reveal_path", { path: t.path }) }));
@@ -518,6 +519,8 @@ async function shareFolder() {
   const path = await call("pick_recv_dir");
   if (path) changeShared("share_dir", { path });
 }
+/** No Windows o caminho canônico vem como `\\?\C:\...`; mostra sem o prefixo. */
+const shownPath = (p) => p.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "");
 function sharedBlock() {
   const dirs = S.snap.settings.shared_dirs || [];
   const who = S.snap.peers.filter((p) => p.can_browse).map((p) => p.name);
@@ -525,7 +528,7 @@ function sharedBlock() {
     h("p", { class: "hint", text: "Aparelhos com permissão veem e baixam arquivos destas pastas, só leitura. Nada é liberado por padrão." }),
     dirs.length
       ? h("ul", { class: "shared-list" }, dirs.map((d) => h("li", {},
-          h("div", { class: "shared-info" }, h("span", { class: "shared-name", text: d.name }), h("span", { class: "hint shared-path", text: d.path, title: d.path })),
+          h("div", { class: "shared-info" }, h("span", { class: "shared-name", text: d.name }), h("span", { class: "hint shared-path", text: shownPath(d.path), title: shownPath(d.path) })),
           h("button", { class: "btn", text: "Revogar", "aria-label": `Revogar ${d.name}`, onclick: () => changeShared("unshare_dir", { id: d.id }) }))))
       : h("p", { class: "hint", text: "Nenhuma pasta liberada." }),
     h("div", { class: "upd-actions" }, h("button", { class: "btn", id: "share-add", text: "Liberar pasta…", onclick: shareFolder })),

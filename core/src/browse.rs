@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 pub const PULL_MAX_FILE: u64 = 4 << 30;
 /// Entradas por listagem; acima disso a resposta vem com `truncated`.
 pub const MAX_ENTRIES: usize = 2_000;
+/// Teto de itens lidos de uma pasta antes de ordenar e cortar (protege memória e CPU do PC).
+const MAX_SCAN: usize = 50_000;
 /// Pedidos por aparelho dentro de `RATE_WINDOW`.
 pub const RATE_MAX: usize = 60;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
@@ -91,8 +93,8 @@ fn is_denied(p: &Path, deny: &[PathBuf]) -> bool {
     })
 }
 
-/// Caminho relativo estrito: `""` é a própria pasta; nada de `.`, `..`, vazio, `\`, `:` ou controle.
-/// Não "conserta" nada: qualquer desvio é recusa.
+/// Caminho relativo estrito: `""` é a própria pasta; nada de `.`, `..`, vazio, `\`, `:` ou controle,
+/// nem a pasta de parciais de recebimento (`.renandrop-partial`). Não "conserta" nada: qualquer desvio é recusa.
 fn rel_parts(path: &str) -> Option<Vec<&str>> {
     if path.is_empty() {
         return Some(Vec::new());
@@ -105,6 +107,7 @@ fn rel_parts(path: &str) -> Option<Vec<&str>> {
         let bad = c.is_empty()
             || c == "."
             || c == ".."
+            || c == ".renandrop-partial"
             || c.len() > MAX_NAME
             || c.chars()
                 .any(|ch| ch.is_control() || ch == '\\' || ch == ':');
@@ -158,13 +161,17 @@ pub fn list(
         return Err(deny_err("não é uma pasta"));
     }
     let mut out = Vec::new();
-    let mut truncated = false;
+    let mut scan_cut = false;
     for e in fs::read_dir(&dir).map_err(|_| deny_err("sem permissão para ler a pasta"))? {
+        if out.len() == MAX_SCAN {
+            scan_cut = true;
+            break;
+        }
         let Ok(e) = e else { continue };
         let Some(name) = e.file_name().to_str().map(str::to_string) else {
             continue; // nome que não é UTF-8 não daria para pedir de volta
         };
-        if name == ".renandrop-partial" || rel_parts(&name).is_none_or(|p| p.len() != 1) {
+        if rel_parts(&name).is_none_or(|p| p.len() != 1) {
             continue;
         }
         let Ok(ft) = e.file_type() else { continue };
@@ -182,10 +189,6 @@ pub fn list(
         if !m.is_file() && !m.is_dir() {
             continue;
         }
-        if out.len() == MAX_ENTRIES {
-            truncated = true;
-            break;
-        }
         out.push(Entry {
             name,
             dir: m.is_dir(),
@@ -193,7 +196,10 @@ pub fn list(
             mtime: mtime_ms(&m),
         });
     }
+    // Ordena antes de cortar: a ordem do read_dir é arbitrária e as pastas não podem sumir do corte.
     out.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
+    let truncated = scan_cut || out.len() > MAX_ENTRIES;
+    out.truncate(MAX_ENTRIES);
     Ok((out, truncated))
 }
 
@@ -355,6 +361,7 @@ mod tests {
         );
         assert!(rel_parts(&"a/".repeat(3000)).is_none());
         assert!(rel_parts(&"x".repeat(256)).is_none());
+        assert!(rel_parts(".renandrop-partial/x").is_none(), "parciais não se navegam");
     }
 
     #[test]
@@ -456,6 +463,7 @@ mod tests {
         let (e, truncated) = list(&d, &[], &d[0].id, "").unwrap();
         assert!(truncated);
         assert_eq!(e.len(), MAX_ENTRIES);
+        assert_eq!((e[0].name.as_str(), e[0].dir), ("zpasta", true), "a pasta sobrevive ao corte");
         let small = tempfile::tempdir().unwrap();
         fs::write(small.path().join("b.txt"), b"bb").unwrap();
         fs::create_dir(small.path().join("Z")).unwrap();
