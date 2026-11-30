@@ -276,6 +276,7 @@ def main():
 
 def run_drag_async(shots, recv, src):
     """Arraste até o cartão; enquanto o receptor não aceitar, tira os prints de confirmação/progresso/entregue."""
+    last_prog = 0.0
     p = subprocess.Popen([DRAG, src, "cartao"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     procs.append(p)
     out, effect = queue.Queue(), None
@@ -311,7 +312,8 @@ def run_drag_async(shots, recv, src):
                 if e.get("finished"):
                     finished = e
                     log("receptor", f"transferência final: {e.get('state')} {e.get('summary')}")
-        if offered and finished is None:
+        if offered and finished is None and time.time() - last_prog > 1.5:
+            last_prog = time.time()
             progress += 1
             shots.shot(f"4-progresso-{progress:02d}")
     if finished is not None:

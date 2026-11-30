@@ -168,7 +168,7 @@ mod imp {
         // "fora" cai no cabeçalho da gaveta, onde não há cartão.
         let drop = match target.as_str() {
             "cartao" => (w - 160, h / 2),
-            "fora" => (w - 160, 30),
+            "fora" => (w - 160, h / 4),
             xy => match xy
                 .split_once(',')
                 .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
