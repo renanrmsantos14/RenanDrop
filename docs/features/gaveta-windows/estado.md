@@ -1,13 +1,13 @@
 # Gaveta da borda no Windows
 
 - Nível: 2 (plataforma nova, Win32/OLE, teste em outra máquina)
-- Etapa: 7 de 7 Entregar
-- Próximo passo: QA no Windows real e merge do PR · com você
+- Etapa: 5 de 7 Construir (rodada 2)
+- Próximo passo: tarefa 4 (visual integrado) · sozinho
 - Branch e PR: feat/gaveta-windows · https://github.com/renanrmsantos14/RenanDrop/pull/14
-- Protótipo: sem protótipo (mesmo visual da gaveta GTK do Linux)
-- Go: 30/11/2026 10:17 por Renan (card)
+- Protótipo: variação B "Windows 11 puro" (rodada 2; Design da thread)
+- Go: 30/11/2026 10:17 por Renan (card); rodada 2: 30/11/2026 12:05 por Renan (card)
 - PROD: ainda não
-- Atualizado: 30/11/2026 11:50
+- Atualizado: 30/11/2026 12:05
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -17,6 +17,10 @@
 | 30/11/2026 | Não usar o notebook Betinhos-Renan; prova no runner Windows do Actions | Pedido do Renan | Renan |
 | 30/11/2026 | Desenho em Direct2D/DirectWrite + `UpdateLayeredWindow`, sem WebView | Padrão de overlay nativo no Windows; mesma linha da gaveta GTK | Claude (assumido) |
 | 30/11/2026 | Segurança: revisado, 2 achados corrigidos (log filtrado; demais informativos) | Revisão adversarial da gaveta Windows | Claude |
+| 30/11/2026 | Visual "Windows 11 puro" (variação B): acrílico do sistema (DWM), cantos e sombra do sistema, Segoe UI Variable, cor de destaque do usuário, tema claro/escuro; Win10 cai para sólido | Pedido: "extremamente rápido e integrado no sistema" | Renan (card) |
+| 30/11/2026 | Abre deslizando 120 ms, começando no mesmo quadro | Sensação de painel do sistema sem atrasar | Renan (card) |
+| 30/11/2026 | Linux fica como está nesta rodada | Pedido do Renan | Renan (card) |
+| 30/11/2026 | Meta de velocidade: faixa e 1º quadro da gaveta ≤ 16 ms após o gatilho, medido e registrado no CI | Tornar "extremamente rápido" verificável | Claude (assumido) |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
@@ -24,6 +28,7 @@
 | 1 | Lógica compartilhada (`edge/common.rs`) + gaveta Windows (`edge/win.rs`): gancho, janela, `IDropTarget`, desenho, estados | — | 1–4 e 6 | `cargo check --target x86_64-pc-windows-msvc`, clippy; CI Linux verde (cenário 5) | Opus | passou (check cruzado: clippy Windows e Linux, fmt, 13 testes; não rodou em Windows real) |
 | 2 | Teste ponta a ponta no runner Windows: ajudante que faz `DoDragDrop` real de um arquivo com `SendInput`, receptor CLI pareado, prints e SHA-256 | 1 | 1–4, 6 | job `windows-e2e` verde, prints como artefato | Sonnet | feito: run verde https://github.com/renanrmsantos14/RenanDrop/actions/runs/46440775057 (arraste OLE real no runner `windows-latest`, 1024x768; faixa, gaveta, "Confirme no Celular do Renan", progresso, "Entregue ✓"; 200 MB com SHA-256 igual; soltar fora = DROPEFFECT_NONE e nada recebido; parado: Working Set 30,9 MB, Private 5,6 MB; prints em `prints/`) |
 | 3 | Doc (`docs/borda-da-tela.md`, seções Windows, 7, 9, 10) e prints no PR | 2 | — | revisão | Sonnet | passou |
+| 4 | Visual integrado no Windows (acrílico DWM, cor de destaque, Segoe, ícones Fluent, painel flutuante fora da barra de tarefas, deslizar 120 ms) + medição de tempo no e2e | 3 | gaveta com visual B; tempos ≤ 16 ms | prints do CI + tempos no `resultado.json` | Opus | pendente |
 
 ## Ações críticas (só nível 3)
 | # | Ação | Alvo real (ambiente, tabela, registros) | Simulação | Backup conferido | Plano de volta | Executada em |
