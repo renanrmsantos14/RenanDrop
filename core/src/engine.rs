@@ -1,6 +1,7 @@
 //! Motor do RenanDrop: servidor, descoberta, pareamento, fila de envios e recebimentos.
 //! A interface (Tauri, CLI ou testes) conversa só com `Engine` e recebe `Event`s.
 
+use crate::browse::{self, RateLimit, SharedDir};
 use crate::crypto::*;
 use crate::discovery::Discovery;
 use crate::fsx;
@@ -28,6 +29,7 @@ pub struct PeerView {
     pub online: bool,
     pub paired: bool,
     pub auto_accept: Option<bool>,
+    pub can_browse: bool,
     pub addr: Option<String>,
     /// "lan", "tailnet", "local" ou "internet" (pela rota do endereço atual).
     pub route: Option<String>,
@@ -210,6 +212,8 @@ struct Inner {
     queues: Mutex<HashMap<String, PeerQueue>>,
     conns: AtomicUsize,
     stop: AtomicBool,
+    rate: RateLimit,
+    pulling: Mutex<std::collections::HashSet<String>>,
     seq: AtomicUsize,
 }
 
@@ -282,6 +286,8 @@ impl Engine {
             queues: Mutex::new(HashMap::new()),
             conns: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
+            rate: RateLimit::default(),
+            pulling: Mutex::new(Default::default()),
             seq: AtomicUsize::new(0),
         });
         let eng = Engine { inner };
@@ -354,7 +360,7 @@ impl Engine {
         let remotes = self.inner.remote.lock().unwrap().clone();
         let mine = self.inner.store.settings().remotes;
         let mut out: Vec<PeerView> = Vec::new();
-        let view = |id: &str, name: &str, paired: bool, auto: Option<bool>| {
+        let view = |id: &str, name: &str, paired: bool, auto: Option<bool>, browse: bool| {
             let a = self.addrs_for(id).first().copied();
             let manual = remotes
                 .get(id)
@@ -366,22 +372,23 @@ impl Engine {
                 online: a.is_some(),
                 paired,
                 auto_accept: auto,
+                can_browse: browse,
                 addr: a.map(|a| a.to_string()),
                 route: a.map(|a| route_of(a.ip()).to_string()),
                 manual,
             }
         };
         for p in st.peers() {
-            out.push(view(&p.id, &p.name, true, p.auto_accept));
+            out.push(view(&p.id, &p.name, true, p.auto_accept, p.can_browse));
         }
         for s in &seen {
             if !out.iter().any(|p| p.id == s.id) {
-                out.push(view(&s.id, &s.name, false, None));
+                out.push(view(&s.id, &s.name, false, None, false));
             }
         }
         for r in remotes.values() {
             if !out.iter().any(|p| p.id == r.id) {
-                out.push(view(&r.id, &r.name, false, None));
+                out.push(view(&r.id, &r.name, false, None, false));
             }
         }
         out.sort_by(|a, b| {
@@ -582,6 +589,63 @@ impl Engine {
         self.emit(Event::Peers);
         Ok(())
     }
+    /// Liga ou desliga o acesso do aparelho às pastas liberadas.
+    pub fn set_peer_browse(&self, id: &str, v: bool) -> Result<()> {
+        self.inner.store.update_peer(id, |p| p.can_browse = v)?;
+        self.emit(Event::Peers);
+        Ok(())
+    }
+
+    /// Caminhos que nunca podem ser navegados (o perfil guarda a chave privada).
+    fn deny(&self) -> Vec<PathBuf> {
+        vec![self.inner.store.dir.clone()]
+    }
+
+    pub fn share_dir(&self, path: &std::path::Path) -> Result<SharedDir> {
+        let d = browse::new_shared(path, &self.settings().shared_dirs, &self.deny())?;
+        let out = d.clone();
+        self.update_settings(|s| s.shared_dirs.push(d))?;
+        Ok(out)
+    }
+
+    /// Revoga uma pasta: vale a partir do próximo pedido de qualquer aparelho.
+    pub fn unshare_dir(&self, id: &str) -> Result<()> {
+        self.update_settings(|s| s.shared_dirs.retain(|d| d.id != id))?;
+        Ok(())
+    }
+
+    /// Lado cliente (CLI e testes; o celular tem a versão em Kotlin): identidade, chave e rotas do aparelho.
+    fn remote(&self, peer_id: &str) -> Result<(Arc<Identity>, Vec<u8>, Vec<SocketAddr>)> {
+        let st = &self.inner.store;
+        let p = st
+            .peer(peer_id)
+            .ok_or_else(|| anyhow!("aparelho não pareado"))?;
+        let addrs = self.addrs_for(peer_id);
+        if addrs.is_empty() {
+            bail!("aparelho fora da rede");
+        }
+        Ok((st.identity.clone(), hex::decode(&p.pubkey)?, addrs))
+    }
+    pub fn remote_roots(&self, peer_id: &str) -> Result<Vec<browse::RootInfo>> {
+        let (me, pp, a) = self.remote(peer_id)?;
+        browse::client_roots(&me, &pp, &a)
+    }
+    pub fn remote_list(
+        &self,
+        peer_id: &str,
+        root: &str,
+        path: &str,
+    ) -> Result<(Vec<browse::Entry>, bool)> {
+        let (me, pp, a) = self.remote(peer_id)?;
+        browse::client_list(&me, &pp, &a, root, path)
+    }
+    /// Baixa para a pasta de recebidos; devolve os bytes recebidos.
+    pub fn remote_pull(&self, peer_id: &str, root: &str, path: &str) -> Result<u64> {
+        let (me, pp, a) = self.remote(peer_id)?;
+        let prog = browse::client_pull(&me, &pp, &a, root, path, &self.settings().recv_dir)?;
+        Ok(prog.total)
+    }
+
     pub fn unpair(&self, id: &str) -> Result<()> {
         self.inner.store.remove_peer(id)?;
         self.emit(Event::Peers);
@@ -656,6 +720,7 @@ impl Engine {
                     pubkey: hex::encode(&p.public),
                     paired_at: now_ms(),
                     auto_accept: None,
+                    can_browse: false,
                 });
                 self.emit(Event::PairDone {
                     ok: true,
@@ -1006,6 +1071,7 @@ impl Engine {
                 Ok(())
             }
             KIND_SESSION => {
+                let ctl = s.try_clone()?;
                 let (pid, mut r, mut w) = server_handshake(s, &st.identity, |id| st.peer_pub(id))?;
                 let peer_id = hex::encode(pid);
                 match recv_msg(&mut r)? {
@@ -1030,6 +1096,9 @@ impl Engine {
                                 bail!("join sem transferência");
                             }
                         }
+                    }
+                    m @ (Msg::Roots | Msg::List { .. } | Msg::Pull { .. }) => {
+                        self.serve_browse(&peer_id, m, r, w, ctl)
                     }
                     _ => bail!("mensagem inicial inesperada"),
                 }
@@ -1157,6 +1226,127 @@ impl Engine {
                 }
                 return Err(e);
             }
+        }
+        Ok(())
+    }
+
+    /// Pedido de um aparelho às pastas liberadas: só leitura, com duas chaves (pasta na lista
+    /// branca e aparelho com `can_browse`) e limite de taxa.
+    fn serve_browse(
+        &self,
+        peer_id: &str,
+        m: Msg,
+        r: Reader,
+        mut w: Writer,
+        ctl: TcpStream,
+    ) -> Result<()> {
+        let st = &self.inner.store;
+        let peer = st
+            .peer(peer_id)
+            .ok_or_else(|| anyhow!("aparelho não pareado"))?;
+        if !peer.can_browse {
+            return send_reject(&mut w, "este aparelho não tem acesso às pastas do PC");
+        }
+        if !self.inner.rate.allow(peer_id) {
+            return send_reject(&mut w, "pedidos demais; espere um minuto");
+        }
+        let settings = st.settings();
+        let dirs = &settings.shared_dirs;
+        let deny = self.deny();
+        match m {
+            Msg::Roots => {
+                let roots = dirs
+                    .iter()
+                    .map(|d| browse::RootInfo {
+                        id: d.id.clone(),
+                        name: d.name.clone(),
+                    })
+                    .collect();
+                send_msg(&mut w, &Msg::RootsList { roots })
+            }
+            Msg::List { root, path } => match browse::list(dirs, &deny, &root, &path) {
+                Ok((entries, truncated)) => send_msg(&mut w, &Msg::Listing { entries, truncated }),
+                Err(e) => send_reject(&mut w, e.to_string()),
+            },
+            Msg::Pull { root, path } => {
+                let (item, local) = match browse::pull_item(dirs, &deny, &root, &path) {
+                    Ok(v) => v,
+                    Err(e) => return send_reject(&mut w, e.to_string()),
+                };
+                if !self
+                    .inner
+                    .pulling
+                    .lock()
+                    .unwrap()
+                    .insert(peer_id.to_string())
+                {
+                    return send_reject(&mut w, "já há um download em andamento");
+                }
+                let res = self.run_pull(&peer, item, local, r, w, ctl, &settings.device_name);
+                self.inner.pulling.lock().unwrap().remove(peer_id);
+                res
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Envia o arquivo pedido pela conexão que o aparelho abriu (1 pista). Aparece na fila e no
+    /// histórico como envio, para o dono ver o que saiu.
+    #[allow(clippy::too_many_arguments)]
+    fn run_pull(
+        &self,
+        peer: &Peer,
+        item: Item,
+        local: PathBuf,
+        r: Reader,
+        w: Writer,
+        ctl: TcpStream,
+        from_name: &str,
+    ) -> Result<()> {
+        let st = &self.inner.store;
+        let peer_pub = hex::decode(&peer.pubkey)?;
+        let job = Job::new(
+            format!("p{}", self.inner.seq.fetch_add(1, SeqCst)),
+            "send",
+            peer.id.clone(),
+            peer.name.clone(),
+            item.size,
+            format!("Baixado pelo aparelho: {}", item.path),
+            1,
+            vec![local.clone()],
+            "sending",
+        );
+        self.inner.jobs.lock().unwrap().push(job.clone());
+        self.emit(Event::Transfer(job.view()));
+        let items = vec![(item, local)];
+        let tid = transfer_id(
+            &st.identity.id(),
+            &id_of(&peer_pub),
+            items.iter().map(|(i, _)| i),
+        );
+        let eng = self.clone();
+        let jb = job.clone();
+        let params = SendParams {
+            me: st.identity.clone(),
+            peer_pub,
+            addrs: vec![],
+            from_name: from_name.to_string(),
+            lanes: 1,
+            prog: job.prog.lock().unwrap().clone(),
+            on_stage: Box::new(move |stg| {
+                let s = match stg {
+                    Stage::Connecting => "connecting",
+                    Stage::WaitingAccept => "waiting",
+                    Stage::Sending => "sending",
+                };
+                eng.set_state(&jb, s, None);
+            }),
+        };
+        match send_on(&params, r, w, ctl, &items, &tid) {
+            Ok(()) => self.finish_job(&job, "done", None),
+            Err(SendError::Cancelled) => self.finish_job(&job, "cancelled", None),
+            Err(SendError::Declined(r)) => self.finish_job(&job, "declined", Some(r)),
+            Err(e) => self.finish_job(&job, "failed", Some(e.to_string())),
         }
         Ok(())
     }

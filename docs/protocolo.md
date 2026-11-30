@@ -67,6 +67,22 @@ Mensagens JSON (tipo 1), campo `t` em snake_case:
 - **Pastas vazias** chegam como item `dir: true`.
 - **Cancelamento**: `cancel` de qualquer lado; o receptor apaga o parcial.
 
+## Pastas liberadas (puxar do PC)
+O aparelho pareado pede; o PC só lê. Um pedido por conexão de sessão (tipo 1), sempre começando pelo cliente.
+
+| Pedido (cliente → PC) | Resposta (PC → cliente) |
+|---|---|
+| `roots` | `roots_list{roots[{id,name}]}` |
+| `list{root,path}` | `listing{entries[{name,dir,size,mtime}],truncated}` (pastas primeiro; no máximo 2.000) |
+| `pull{root,path}` | `offer` com 1 arquivo e `lanes = 1`; daí segue a transferência normal **na mesma conexão**, com o PC no papel de quem envia (`accept` → `seg`… → `done` → `complete`) |
+| qualquer um, recusado | `reject{reason}` |
+
+- `root` é o id aleatório da pasta (16 caracteres hex), nunca um caminho do PC. `path` é relativo à pasta, com `/`; `""` é a própria pasta.
+- **Duas chaves**: a pasta precisa estar em `shared_dirs` **e** o aparelho com `can_browse = true` (padrão `false`). Revogar qualquer uma vale no próximo pedido.
+- **Caminho estrito**: o PC recusa (sem consertar) componente vazio, `.`, `..`, `\`, `:`, caractere de controle, nome com mais de 255 bytes e caminho com mais de 4.096. Depois resolve links (`canonicalize`) e exige que o alvo continue dentro da pasta; links que escapam somem da listagem e não se baixam. A pasta de perfil (chaves) nunca aparece.
+- **Limites**: arquivo até 4 GiB; 60 pedidos por minuto por aparelho; um download por vez por aparelho.
+- O download aparece no PC como envio (`Baixado pelo aparelho: <nome>`) e no cliente cai na pasta de recebidos.
+
 ## Rotas (só para exibir)
 O app mostra por onde a conexão foi: `lan` (10/8, 172.16/12, 192.168/16, link-local), `tailnet` (100.64.0.0/10 ou fd7a:115c:a1e0::/48), `local` (127/8) ou `internet`. A ordem de tentativa é LAN → tailnet. A cifra e o pareamento são os mesmos em qualquer rota.
 

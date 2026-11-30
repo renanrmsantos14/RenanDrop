@@ -3,6 +3,8 @@
 //! Uso: renandrop-cli serve --profile DIR [--port N] [--name NOME] [--recv DIR] [--no-discovery]
 //! Comandos por stdin (um por linha): peers | pair <id|ip:porta> | yes | no | accept | decline
 //!   | remote <nome|ip[:porta]> | rescan | tailscale | addr <id> <ip:porta> | send <id> <caminho...> | cancel <job> | quit
+//!   | share <pasta> | unshare <id> | browse <id> on|off            (dono do PC: pastas liberadas)
+//!   | roots <id> | ls <id> <raiz> [caminho] | pull <id> <raiz> <caminho>   (aparelho que navega)
 //! Eventos saem em stdout, uma linha JSON por evento.
 //!
 //! Release (ver docs/release.md):
@@ -158,6 +160,9 @@ fn main() {
         let Ok(line) = line else { break };
         let p: Vec<&str> = line.split_whitespace().collect();
         let Some(cmd) = p.first() else { continue };
+        let arg = |i: usize| p.get(i).copied().unwrap_or("");
+        // Resto da linha a partir do argumento i (caminho com espaços).
+        let rest = |i: usize| p.get(i..).map(|v| v.join(" ")).unwrap_or_default();
         let r: anyhow::Result<()> = (|| {
             match *cmd {
                 "peers" => println!("{}", serde_json::to_string(&eng.peers())?),
@@ -205,6 +210,36 @@ fn main() {
                     println!("{}", serde_json::json!({"type":"queued","jobs":ids}));
                 }
                 "cancel" => eng.cancel(p.get(1).copied().unwrap_or("")),
+                // Pastas liberadas: dono do PC.
+                "share" => {
+                    let d = eng.share_dir(std::path::Path::new(&rest(1)))?;
+                    println!(
+                        "{}",
+                        serde_json::json!({"type":"shared","id":d.id,"name":d.name})
+                    );
+                }
+                "unshare" => eng.unshare_dir(arg(1))?,
+                "browse" => {
+                    let on = arg(2) == "on";
+                    eng.set_peer_browse(arg(1), on)?;
+                    println!("{}", serde_json::json!({"type":"browse","on":on}));
+                }
+                // Pastas liberadas: aparelho que navega.
+                "roots" => {
+                    let r = eng.remote_roots(arg(1))?;
+                    println!("{}", serde_json::json!({"type":"roots","roots":r}));
+                }
+                "ls" => {
+                    let (e, t) = eng.remote_list(arg(1), arg(2), arg(3))?;
+                    println!(
+                        "{}",
+                        serde_json::json!({"type":"listing","entries":e,"truncated":t})
+                    );
+                }
+                "pull" => {
+                    let n = eng.remote_pull(arg(1), arg(2), arg(3))?;
+                    println!("{}", serde_json::json!({"type":"pulled","bytes":n}));
+                }
                 "quit" => {
                     eng.shutdown();
                     std::process::exit(0);

@@ -48,7 +48,7 @@ pub fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
     Ok(())
 }
 
-fn mtime_ms(m: &fs::Metadata) -> i64 {
+pub(crate) fn mtime_ms(m: &fs::Metadata) -> i64 {
     m.modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -56,7 +56,7 @@ fn mtime_ms(m: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-fn file_item(path: String, m: &fs::Metadata) -> Item {
+pub(crate) fn file_item(path: String, m: &fs::Metadata) -> Item {
     Item {
         i: 0,
         path,

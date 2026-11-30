@@ -219,10 +219,23 @@ fn io_err(e: impl std::fmt::Display) -> SendError {
 pub fn send_once(p: &SendParams, items: &[(Item, PathBuf)], tid: &str) -> Result<(), SendError> {
     (p.on_stage)(Stage::Connecting);
     let stream = connect(&p.addrs).map_err(io_err)?;
-    let used = stream.peer_addr().ok();
-    *p.prog.route.lock().unwrap() = used;
     let ctl = stream.try_clone().map_err(io_err)?;
-    let (mut r0, mut w0) = client_handshake(stream, &p.me, &p.peer_pub).map_err(map_hs_err)?;
+    let (r0, w0) = client_handshake(stream, &p.me, &p.peer_pub).map_err(map_hs_err)?;
+    send_on(p, r0, w0, ctl, items, tid)
+}
+
+/// Envia por uma sessão já aberta (`ctl` é um clone do socket dela). Com `lanes > 1`, abre as
+/// pistas extras em `p.addrs`; o pull do celular usa 1 pista na conexão que ele mesmo abriu.
+pub fn send_on(
+    p: &SendParams,
+    mut r0: Reader,
+    mut w0: Writer,
+    ctl: TcpStream,
+    items: &[(Item, PathBuf)],
+    tid: &str,
+) -> Result<(), SendError> {
+    let used = ctl.peer_addr().ok();
+    *p.prog.route.lock().unwrap() = used;
     if items.len() > MAX_ITEMS {
         return Err(SendError::Remote(format!(
             "arquivos demais num envio (máximo {MAX_ITEMS}); envie em partes"

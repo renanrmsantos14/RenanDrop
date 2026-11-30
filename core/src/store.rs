@@ -30,6 +30,8 @@ pub struct Settings {
     pub auto_update: bool,
     /// Endereços adicionados à mão (IP ou nome MagicDNS), sondados em segundo plano.
     pub remotes: Vec<String>,
+    /// Lista branca de pastas que aparelhos autorizados podem navegar e baixar. Vazia por padrão.
+    pub shared_dirs: Vec<crate::browse::SharedDir>,
 }
 
 impl Default for Settings {
@@ -46,6 +48,7 @@ impl Default for Settings {
             tailscale: true,
             auto_update: true,
             remotes: Vec::new(),
+            shared_dirs: Vec::new(),
         }
     }
 }
@@ -81,6 +84,9 @@ pub struct Peer {
     /// `None` segue a configuração global.
     #[serde(default)]
     pub auto_accept: Option<bool>,
+    /// Pode navegar e baixar das pastas liberadas. Desligado até o dono ligar.
+    #[serde(default)]
+    pub can_browse: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

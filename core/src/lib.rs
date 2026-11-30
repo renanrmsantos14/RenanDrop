@@ -1,4 +1,5 @@
 //! RenanDrop: envio de arquivos entre aparelhos pessoais pela rede local.
+pub mod browse;
 pub mod crypto;
 pub mod discovery;
 pub mod engine;
