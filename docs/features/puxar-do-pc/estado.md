@@ -21,7 +21,9 @@
 | 30/11/2026 | No Android, "Pastas do PC" entra no ⋯ do aparelho, abre um modal com trilha, busca no nível atual (sem acento/maiúscula), Voltar e Baixar; o download vira um recebimento normal (Transferências + Downloads/RenanDrop) | reaproveita modal, fila e MediaStore existentes; sem tela nova de navegação | IA (autônomo) |
 | 30/11/2026 | E2E versionado em `scripts/e2e-puxar-do-pc.py` (pasta fictícia em /tmp, apagada no fim) | prova reproduzível citada em `verificar-transferencia` | IA (autônomo) |
 | 30/11/2026 | Code-review (high): pull do Android entra na fila (um por vez, como o PC exige); listagem ordena antes de cortar (pastas primeiro) e lê no máximo 50.000 itens; "Tentar de novo" bloqueado em download pedido pelo aparelho; `.renandrop-partial` recusado também por caminho explícito | achados do code-review, corrigidos | IA (autônomo) |
-| 30/11/2026 | TOCTOU (trocar componente por symlink entre checar e abrir) aceito como risco local: o remoto não escreve nada; a conferência de dev/inode depois de abrir NÃO foi implementada (fica em Pendências) | quem consegue isso já escreve na pasta do PC | IA (autônomo) |
+| 30/11/2026 | ~~TOCTOU aceito como risco local~~ substituída: o pull abre o arquivo, reconfere o caminho canônico e o dev/inode, e envia pelo handle aberto | a revisão Opus mostrou que o cliente controla a janela (até 150 s esperando o aceite) | IA (autônomo) |
+| 30/11/2026 | "pode fazer PR, fazer tudo": corrigir os achados da revisão Opus, provar a tela no emulador, marcar o PR pronto e fazer merge na `main` (sem release) | pedido do Renan | Renan |
+| 30/11/2026 | Revisão Opus: corrigidos TOCTOU, parciais por caminho canônico em `deny()`, raiz trocada por link, revogar cancela download em andamento, `MAX_SCAN` por item lido, vaga de download por `Drop`, marcas bidi recusadas. Ficam de fora: poda de jobs "p" do histórico e hard links (não detectáveis) | risco real × custo | IA (autônomo) |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
@@ -30,14 +32,16 @@
 | 2 | CLI `roots`/`ls`/`pull` + e2e entre dois processos com pasta fictícia | 1 | cenário 3 e 4 | log do e2e | 4 | feito: dois processos `renandrop-cli`, pasta fictícia, 20 MB com SHA-256 igual, 5 ataques recusados (log no PR) |
 | 3 | PC: Configurações > Pastas liberadas (liberar/revogar) e "Pode navegar" no menu do aparelho | 1 | liberar e revogar | print sob Xvfb | 4 | feito: app Tauri real sob Xvfb + `renandrop-cli` como celular; recusa antes de permitir, modal de confirmação, liberar pelo seletor, revogar, pull de 17 MB com hash igual em Transferências ("Baixado pelo aparelho"), `../` recusado |
 | 4 | Android protocol: cliente roots/list/pull + interop com Rust | 1 | cenário 3 Kotlin↔Rust | `./gradlew :protocol:test` | 4 | feito: `g_celularPuxaDaPastaLiberadaDoPc` verde contra o binário Rust (17 MiB, SHA igual, 3 ataques recusados em list e pull, revogação) |
+| 6 | Correções da revisão Opus | 1 | raiz trocada por link, parciais por atalho, arquivo trocado depois de aberto, bidi, revogar durante o download | `cargo test -p renandrop-core` | 4 | feito: 22 unitários + 11 e2e; `revogar_cancela_download_em_andamento` falha sem a correção (mutação) |
 | 5 | Android app: tela de navegação com busca | 4 | cenário 9 | build + teste JVM; print se houver emulador | 2 | parcial: `assembleDebug` + lint + `RemotePathTest` (3) verdes; sem emulador nem aparelho, a tela NÃO foi vista rodando |
 
 ## Pendências e fora de escopo
 - Puxar pasta inteira; navegar no celular pelo PC.
 - Busca feita no PC ou paginação: hoje a busca do celular só filtra os 2.000 primeiros itens da pasta.
 - Nomes com `:` ou `\` (válidos no Linux/macOS) ficam fora da listagem: a recusa é global por causa do Windows (ADS). Decidir se vale relaxar fora do Windows.
-- Revisão de segurança independente (subagente Opus) interrompida pelo limite de uso; houve autorrevisão + code-review high.
-- Conferir dev/inode do arquivo aberto contra o caminho checado (fecha o TOCTOU local).
+- Hard link para um arquivo de fora da pasta liberada não é detectável (mesmo inode); só quem já escreve na pasta do PC cria um.
+- Downloads pedidos pelo aparelho (jobs "p") não saem do histórico da sessão.
+- Permissão de navegar vale para todas as pastas liberadas (não há permissão por pasta).
 - Ao liberar a pasta, a regra é: o perfil e o que está dentro dele são recusados; uma pasta que só contém o perfil (ex.: a home) pode ser liberada e o perfil some dela.
 
 ## Retro
