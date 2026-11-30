@@ -583,6 +583,7 @@ fn on_event(app: &AppHandle, ev: Event) {
         }
         _ => {}
     }
+    edge::on_event(app, &ev);
     // Com as janelas fechadas (estado normal do app) ninguém escuta: não serializa à toa.
     if !app.webview_windows().is_empty() {
         let _ = app.emit("rd", &ev);
@@ -685,9 +686,6 @@ fn main() {
             open_path,
             reveal_path,
             quit,
-            edge::edge_layout,
-            edge::edge_close,
-            edge::edge_state,
         ])
         .setup(move |app| {
             let h = app.handle().clone();
