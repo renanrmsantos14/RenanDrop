@@ -49,7 +49,9 @@ jobs:
         run: |
           ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
           bt="${ANDROID_HOME}/build-tools/35.0.0"
-          "$bt/apksigner" sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android \
+          keytool -genkeypair -keystore smoke.jks -storepass android -keypass android -alias smoke \
+            -keyalg RSA -keysize 2048 -validity 1 -dname CN=smoke
+          "$bt/apksigner" sign --ks smoke.jks --ks-pass pass:android --key-pass pass:android \
             --out app/build/release-debugsigned.apk app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Emulador
         uses: reactivecircus/android-emulator-runner@v2
