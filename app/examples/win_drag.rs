@@ -164,11 +164,12 @@ mod imp {
         }
         let (w, h) = screen();
         println!("SCREEN {w}x{h}");
-        // A gaveta tem 320 px: o primeiro (único) cartão fica centrado na vertical, 160 px da borda;
-        // "fora" cai num vazio da gaveta (um quarto da altura), onde não há cartão.
+        // O painel tem 320 px e fica a 12 px da borda (escala 100%): o centro está em w - 172. O
+        // primeiro (único) cartão fica centrado na vertical; "fora" cai num vazio do painel (um
+        // quarto da altura), onde não há cartão.
         let drop = match target.as_str() {
-            "cartao" => (w - 160, h / 2),
-            "fora" => (w - 160, h / 4),
+            "cartao" => (w - 172, h / 2),
+            "fora" => (w - 172, h / 4),
             xy => match xy
                 .split_once(',')
                 .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))

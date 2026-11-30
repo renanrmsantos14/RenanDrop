@@ -293,6 +293,8 @@ pub struct Palette {
     pub text: u32,
     pub muted: u32,
     pub accent: u32,
+    /// Fim do degradê do GTK; o Windows usa cor sólida.
+    #[cfg_attr(windows, allow(dead_code))]
     pub accent2: u32,
     /// Traço do ícone sobre o degradê do avatar.
     pub ink: u32,
@@ -300,6 +302,8 @@ pub struct Palette {
     pub bad: u32,
 }
 
+/// O Windows usa as cores do sistema (`win::fluent`).
+#[cfg(target_os = "linux")]
 pub fn palette(dark: bool) -> Palette {
     if dark {
         Palette {

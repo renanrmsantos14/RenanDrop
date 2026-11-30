@@ -9,7 +9,7 @@ antes pelos dois CLIs, como em e2e-puxar-do-pc.py; o perfil A depois é aberto p
 receptor por `remote 127.0.0.1:porta` (sem mDNS). Saída: prints (PNG), logs e resultado.json na pasta de saída.
 Termina com código 0 só se todos os cenários passarem.
 """
-import atexit, hashlib, json, os, queue, shutil, subprocess, sys, tempfile, threading, time
+import atexit, hashlib, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 3:
     sys.exit("uso: python scripts/e2e-gaveta-windows.py <pasta dos .exe> <pasta de saída>")
@@ -274,8 +274,19 @@ def main():
     check("cenário 2: arquivo chegou com SHA-256 igual", got_path is not None and sha(got_path) == want,
           f"{got_path} {os.path.getsize(got_path) if got_path else ''}")
 
-    json.dump({"resultados": results, "memoria": mem, "arquivo_mb": SIZE_MB}, open(os.path.join(OUT, "resultado.json"), "w"),
-              ensure_ascii=False, indent=2)
+    # Tempos (QPC) dos dois arrastes: gatilho do gancho -> faixa na tela e DragEnter -> primeiro
+    # quadro do painel. Meta de um quadro a 60 Hz. Build debug, num runner sem placa de vídeo.
+    log_txt = open(app_log, encoding="utf-8").read()
+    tempos = {k: [float(v) for v in re.findall(rf"edge-timing {k}=([\d.]+)", log_txt)] for k in ("faixa_ms", "gaveta_ms")}
+    log("tempos", json.dumps(tempos))
+    for k, v in tempos.items():
+        check(f"tempo {k} <= 16 ms", bool(v) and max(v) <= 16.0, f"{v}")
+    fundo = "acrílico" if "fundo acrílico do sistema" in log_txt else ("sólido" if "fundo sólido" in log_txt else "?")
+    fontes = next((l.split("gaveta da borda: fontes ", 1)[1] for l in log_txt.splitlines() if "gaveta da borda: fontes " in l), "?")
+    log("visual", f"fundo {fundo}; fontes {fontes}")
+
+    json.dump({"resultados": results, "memoria": mem, "arquivo_mb": SIZE_MB, "tempos": tempos, "fundo": fundo, "fontes": fontes},
+              open(os.path.join(OUT, "resultado.json"), "w"), ensure_ascii=False, indent=2)
     ok = all(r["ok"] for r in results.values())
     log("--", "RESULTADO: " + ("TUDO OK" if ok else "HOUVE FALHA"))
     return 0 if ok else 1

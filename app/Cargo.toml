@@ -31,6 +31,7 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Direct2D",
   "Win32_Graphics_Direct2D_Common",
   "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Imaging",
@@ -39,13 +40,13 @@ windows = { version = "0.62", features = [
   "Win32_System_Ole",
   "Win32_System_Registry",
   "Win32_System_SystemServices",
+  "Win32_UI_Controls",
   "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62"
-windows-numerics = "0.3"
 
 [dev-dependencies]
 tempfile = "3"

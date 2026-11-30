@@ -3144,7 +3144,6 @@ dependencies = [
  "tempfile",
  "windows",
  "windows-core",
- "windows-numerics",
  "x11-dl",
 ]
 
