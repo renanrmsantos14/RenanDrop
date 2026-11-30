@@ -10,6 +10,8 @@ import dev.renandrop.protocol.Direction
 import dev.renandrop.protocol.Node
 import dev.renandrop.protocol.NodeConfig
 import dev.renandrop.protocol.NodeEvent
+import dev.renandrop.protocol.RemoteListing
+import dev.renandrop.protocol.RemoteRoot
 import dev.renandrop.protocol.Route
 import dev.renandrop.protocol.TransferInfo
 import dev.renandrop.protocol.TransferState
@@ -404,6 +406,32 @@ class Engine(private val app: Context) {
 
     fun clearHistory() = io.execute {
         history.clear()
+        publishSoon()
+    }
+
+    // ───────────── Pastas liberadas do PC (este aparelho só pede) ─────────────
+
+    /** Pedido curto ao PC fora da thread do motor (pode levar até 15 s); a resposta volta na thread principal. */
+    private fun <T> ask(cb: (Result<T>) -> Unit, f: (Node) -> T) {
+        val n = synchronized(lock) { node } ?: return cb(Result.failure(java.io.IOException("serviço parado")))
+        probes.execute {
+            val r = runCatching { f(n) }
+            main.post { cb(r) }
+        }
+    }
+
+    fun remoteRoots(peerId: String, cb: (Result<List<RemoteRoot>>) -> Unit) = ask(cb) { it.remoteRoots(peerId) }
+
+    fun remoteList(peerId: String, root: String, path: String, cb: (Result<RemoteListing>) -> Unit) =
+        ask(cb) { it.remoteList(peerId, root, path) }
+
+    /** Baixa um arquivo da pasta liberada; vira uma transferência de recebimento como as outras. */
+    fun pull(peerId: String, root: String, path: String, size: Long) = io.execute {
+        try {
+            synchronized(lock) { node }?.pull(peerId, root, path, size)
+        } catch (e: Exception) {
+            notice(e.message ?: "Não foi possível baixar")
+        }
         publishSoon()
     }
 

@@ -219,10 +219,25 @@ fn io_err(e: impl std::fmt::Display) -> SendError {
 pub fn send_once(p: &SendParams, items: &[(Item, PathBuf)], tid: &str) -> Result<(), SendError> {
     (p.on_stage)(Stage::Connecting);
     let stream = connect(&p.addrs).map_err(io_err)?;
-    let used = stream.peer_addr().ok();
-    *p.prog.route.lock().unwrap() = used;
     let ctl = stream.try_clone().map_err(io_err)?;
-    let (mut r0, mut w0) = client_handshake(stream, &p.me, &p.peer_pub).map_err(map_hs_err)?;
+    let (r0, w0) = client_handshake(stream, &p.me, &p.peer_pub).map_err(map_hs_err)?;
+    send_on(p, r0, w0, ctl, items, tid, None)
+}
+
+/// Envia por uma sessão já aberta (`ctl` é um clone do socket dela). Com `lanes > 1`, abre as
+/// pistas extras em `p.addrs`; o pull do celular usa 1 pista na conexão que ele mesmo abriu.
+/// `pre` é o arquivo 0 já aberto e conferido (pull): lê dele, sem reabrir pelo caminho.
+pub fn send_on(
+    p: &SendParams,
+    mut r0: Reader,
+    mut w0: Writer,
+    ctl: TcpStream,
+    items: &[(Item, PathBuf)],
+    tid: &str,
+    pre: Option<&File>,
+) -> Result<(), SendError> {
+    let used = ctl.peer_addr().ok();
+    *p.prog.route.lock().unwrap() = used;
     if items.len() > MAX_ITEMS {
         return Err(SendError::Remote(format!(
             "arquivos demais num envio (máximo {MAX_ITEMS}); envie em partes"
@@ -320,7 +335,7 @@ pub fn send_once(p: &SendParams, items: &[(Item, PathBuf)], tid: &str) -> Result
         watcher_stop.store(true, SeqCst);
 
         let reader0 = sc.spawn(move || lane_reader(sh, r0, items, prog));
-        let writer0 = sc.spawn(move || lane_writer(sh, w0, items, prog));
+        let writer0 = sc.spawn(move || lane_writer(sh, w0, items, prog, pre));
         let mut readers = vec![reader0];
         for _ in 1..nlanes {
             // As demais pistas seguem a rota que funcionou na primeira conexão.
@@ -351,7 +366,7 @@ pub fn send_once(p: &SendParams, items: &[(Item, PathBuf)], tid: &str) -> Result
                 match setup {
                     Ok((r, w)) => {
                         let rd = sc.spawn(move || lane_reader(sh, r, items, prog));
-                        let _ = lane_writer(sh, w, items, prog);
+                        let _ = lane_writer(sh, w, items, prog, pre);
                         let _ = rd.join();
                     }
                     // Uma pista extra que falha não derruba o envio: as outras assumem a fila.
@@ -503,6 +518,7 @@ fn lane_writer(
     mut w: Writer,
     items: &[(Item, PathBuf)],
     prog: &Progress,
+    pre: Option<&File>,
 ) -> Option<Writer> {
     let mut buf = vec![0u8; FRAME];
     let mut cur: Option<(u32, File)> = None;
@@ -515,7 +531,11 @@ fn lane_writer(
             Some((f, s)) => {
                 let (it, path) = &items[f as usize];
                 if cur.as_ref().map(|c| c.0) != Some(f) {
-                    match File::open(path) {
+                    let opened = match pre {
+                        Some(pf) if f == 0 => pf.try_clone(),
+                        _ => File::open(path),
+                    };
+                    match opened {
                         Ok(file) => cur = Some((f, file)),
                         Err(e) => {
                             sh.fail(SendError::Io(format!("{}: {e}", path.display())));

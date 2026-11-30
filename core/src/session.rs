@@ -240,6 +240,23 @@ pub enum Msg {
         reason: String,
     },
     Cancel,
+    // Pastas liberadas (o cliente pede; o servidor só lê).
+    Roots,
+    RootsList {
+        roots: Vec<crate::browse::RootInfo>,
+    },
+    List {
+        root: String,
+        path: String,
+    },
+    Listing {
+        entries: Vec<crate::browse::Entry>,
+        truncated: bool,
+    },
+    Pull {
+        root: String,
+        path: String,
+    },
 }
 
 pub fn send_msg(w: &mut Writer, m: &Msg) -> Result<()> {

@@ -316,6 +316,48 @@ class InteropTest {
         return mbps
     }
 
+    /** O celular (Kotlin) navega e baixa da pasta FICTÍCIA que o PC (Rust) liberou; só com as duas chaves. */
+    @Test
+    fun g_celularPuxaDaPastaLiberadaDoPc() = withTmp("pull") { tmp ->
+        val f = fixture(tmp)
+        pairedLeaves(f) {
+            val pasta = File(tmp, "PastaDeTeste")
+            writeRandom(File(pasta, "leia-me.txt"), 40, 21)
+            writeRandom(File(pasta, "Fotos/praia.bin"), 17 * MIB + 3, 22)
+            writeRandom(File(tmp, "segredo.txt"), 10, 23)
+            val refused = { block: () -> Unit -> assertTrue(runCatching(block).exceptionOrNull() is RemoteRefused) }
+
+            refused { f.k.remoteRoots(f.r.id) } // pareado, sem permissão
+            f.r.cmd("browse ${f.k.id} on")
+            f.r.await(20_000, "browse on") { it["type"] == "browse" && it["on"] == true }
+            assertTrue(f.k.remoteRoots(f.r.id).isEmpty(), "nada liberado por padrão")
+            f.r.cmd("share ${pasta.path}")
+            val root = f.r.await(20_000, "shared") { it["type"] == "shared" }["id"] as String
+            assertEquals(listOf(RemoteRoot(root, "PastaDeTeste")), f.k.remoteRoots(f.r.id))
+            val top = f.k.remoteList(f.r.id, root, "")
+            assertEquals(listOf("Fotos" to true, "leia-me.txt" to false), top.entries.map { it.name to it.dir })
+            val foto = f.k.remoteList(f.r.id, root, "Fotos").entries.single()
+
+            val jid = f.k.pull(f.r.id, root, "Fotos/praia.bin", foto.size)
+            val got = f.ke.awaitTransfer(60_000) { it.id == jid && it.finished }
+            assertEquals(TransferState.DONE, got.state, got.error)
+            assertEquals(Direction.RECV, got.direction)
+            assertEquals(sha256File(File(pasta, "Fotos/praia.bin")), sha256File(File(tmp, "k-recv/praia.bin")))
+            val sent = f.r.awaitTransfer(20_000, "envio do pull") { it["dir"] == "send" && it["finished"] == true }
+            assertEquals("done", sent["state"], sent["error"]?.toString())
+
+            for (bad in listOf("../segredo.txt", "Fotos/../../segredo.txt", "/etc/passwd")) {
+                refused { f.k.remoteList(f.r.id, root, bad) }
+                val j = f.k.pull(f.r.id, root, bad, 10)
+                assertEquals(TransferState.FAILED, f.ke.awaitTransfer(20_000) { it.id == j && it.finished }.state, bad)
+            }
+            assertTrue(!File(tmp, "k-recv/segredo.txt").exists())
+
+            f.r.cmd("unshare $root")
+            waitUntil(10_000, "pasta revogada") { runCatching { f.k.remoteList(f.r.id, root, "") }.exceptionOrNull() is RemoteRefused }
+        }
+    }
+
     @Test
     fun z_velocidade300MB() {
         var k2r = 0.0

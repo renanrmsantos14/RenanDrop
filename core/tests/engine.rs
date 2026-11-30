@@ -421,3 +421,139 @@ impl Node {
         id.public().to_vec()
     }
 }
+
+// ───────────── Pastas liberadas (puxar do PC pelo celular) ─────────────
+
+/// Pasta FICTÍCIA de teste: o PC libera `PastaDeTeste`; ao lado fica um segredo que nunca pode sair.
+fn pasta_de_teste() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let pasta = tmp.path().join("PastaDeTeste");
+    pseudo(&pasta.join("leia-me.txt"), 1_234, 7);
+    pseudo(&pasta.join("sub/video.bin"), 17_000_000, 8); // 3 segmentos
+    pseudo(&tmp.path().join("segredo.txt"), 99, 9);
+    (tmp, pasta)
+}
+
+#[test]
+fn celular_navega_e_puxa_so_com_as_duas_chaves() {
+    let (pc, cel) = (node("PC"), node("Celular"));
+    pair(&pc, &cel);
+    let (tmp, pasta) = pasta_de_teste();
+    let pcid = pc.eng.id();
+
+    // Pareado, mas sem autorização: nada.
+    let e = cel.eng.remote_roots(&pcid).unwrap_err().to_string();
+    assert!(e.contains("não tem acesso"), "{e}");
+    // Autorizado, mas nada liberado: lista vazia.
+    pc.eng.set_peer_browse(&cel.eng.id(), true).unwrap();
+    assert!(cel.eng.remote_roots(&pcid).unwrap().is_empty());
+
+    let d = pc.eng.share_dir(&pasta).unwrap();
+    let roots = cel.eng.remote_roots(&pcid).unwrap();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].name, "PastaDeTeste");
+    let (top, _) = cel.eng.remote_list(&pcid, &d.id, "").unwrap();
+    let names: Vec<_> = top.iter().map(|e| (e.name.as_str(), e.dir)).collect();
+    assert_eq!(names, vec![("sub", true), ("leia-me.txt", false)]);
+
+    // Baixa com hash igual e aparece como envio no PC.
+    let n = cel.eng.remote_pull(&pcid, &d.id, "sub/video.bin").unwrap();
+    assert_eq!(n, 17_000_000);
+    assert_eq!(
+        sha_file(&cel.recv.join("video.bin")),
+        sha_file(&pasta.join("sub/video.bin"))
+    );
+    let tv = wait_final(&pc.rx, 30);
+    assert_eq!((tv.dir.as_str(), tv.state.as_str()), ("send", "done"));
+
+    // Ataques: tudo recusado, nada do segredo chega.
+    for bad in [
+        "../segredo.txt",
+        "sub/../../segredo.txt",
+        "/etc/passwd",
+        "..",
+        "sub\\..\\..\\segredo.txt",
+    ] {
+        assert!(cel.eng.remote_pull(&pcid, &d.id, bad).is_err(), "{bad}");
+        assert!(cel.eng.remote_list(&pcid, &d.id, bad).is_err(), "{bad}");
+    }
+    assert!(
+        cel.eng.remote_pull(&pcid, &d.id, "sub").is_err(),
+        "pasta não se baixa"
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(tmp.path().join("segredo.txt"), pasta.join("atalho.txt"))
+            .unwrap();
+        assert!(cel.eng.remote_pull(&pcid, &d.id, "atalho.txt").is_err());
+        let (top, _) = cel.eng.remote_list(&pcid, &d.id, "").unwrap();
+        assert!(
+            top.iter().all(|e| e.name != "atalho.txt"),
+            "link que escapa não aparece"
+        );
+    }
+    assert!(!cel.recv.join("segredo.txt").exists());
+
+    // Revogar a pasta e o aparelho vale no próximo pedido.
+    pc.eng.unshare_dir(&d.id).unwrap();
+    let e = cel
+        .eng
+        .remote_list(&pcid, &d.id, "")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("não liberada"), "{e}");
+    let d2 = pc.eng.share_dir(&pasta).unwrap();
+    pc.eng.set_peer_browse(&cel.eng.id(), false).unwrap();
+    assert!(cel.eng.remote_list(&pcid, &d2.id, "").is_err());
+}
+
+#[test]
+fn revogar_cancela_download_em_andamento() {
+    let (pc, cel) = (node("PC"), node("Celular"));
+    pair(&pc, &cel);
+    let tmp = tempfile::tempdir().unwrap();
+    let pasta = tmp.path().join("PastaDeTeste");
+    pseudo(&pasta.join("grande.bin"), 300_000_000, 3);
+    pc.eng.set_peer_browse(&cel.eng.id(), true).unwrap();
+    let d = pc.eng.share_dir(&pasta).unwrap();
+    let (eng, pcid, root) = (cel.eng.clone(), pc.eng.id(), d.id.clone());
+    let h = std::thread::spawn(move || eng.remote_pull(&pcid, &root, "grande.bin"));
+    wait(&pc.rx, 20, |e| match e {
+        Event::Transfer(t) if t.dir == "send" && t.bytes > 0 => Some(()),
+        _ => None,
+    });
+    pc.eng.unshare_dir(&d.id).unwrap();
+    assert!(
+        h.join().unwrap().is_err(),
+        "o download não pode terminar depois de revogar"
+    );
+    assert_eq!(wait_final(&pc.rx, 20).state, "cancelled");
+    // A vaga do aparelho foi liberada: um novo pedido é recusado pela pasta, não por "em andamento".
+    let e = cel
+        .eng
+        .remote_pull(&pc.eng.id(), &d.id, "grande.bin")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("não liberada"), "{e}");
+}
+
+#[test]
+fn pedidos_demais_sao_recusados() {
+    let (pc, cel) = (node("PC"), node("Celular"));
+    pair(&pc, &cel);
+    pc.eng.set_peer_browse(&cel.eng.id(), true).unwrap();
+    for _ in 0..renandrop_core::browse::RATE_MAX {
+        cel.eng.remote_roots(&pc.eng.id()).unwrap();
+    }
+    let e = cel.eng.remote_roots(&pc.eng.id()).unwrap_err().to_string();
+    assert!(e.contains("pedidos demais"), "{e}");
+}
+
+#[test]
+fn estranho_nao_navega() {
+    let pc = node("PC");
+    pc.eng.update_settings(|s| s.shared_dirs.clear()).unwrap();
+    let estranho = Identity::generate();
+    let r = renandrop_core::browse::client_roots(&estranho, &pc.eng_pub(), &[addr(&pc)]);
+    assert!(r.is_err(), "sem pareamento não passa do aperto de mão");
+}

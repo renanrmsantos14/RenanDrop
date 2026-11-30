@@ -16,7 +16,7 @@ Rode de `android/`. Sempre filtre a saída. `/home` costuma estar quase cheio: a
 1. **Compila, lint e testes**:
    `./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :protocol:test 2>&1 | grep -E "^e: |FAIL|BUILD|Lint found|What went"`
    O lint tem `abortOnError`: qualquer erro derruba o build. Relatório em `app/build/reports/lint-results-debug.html`.
-2. **Testes**: `app` (formatação, rótulos de estado/rota, ordem de endereços, destino digitado, pasta de recebimento, tema, versão) e `protocol` (interoperabilidade com o binário Rust, retomada, recusa de não pareado). Contagem em `app/build/test-results` e `protocol/build/test-results`.
+2. **Testes**: `app` (`RemotePathTest`: caminho, trilha, busca sem acento/maiúscula e mensagens de recusa da tela "Pastas do PC"; formatação, rótulos de estado/rota, ordem de endereços, destino digitado, pasta de recebimento, tema, versão) e `protocol` (interoperabilidade com o binário Rust, incluindo `g_celularPuxaDaPastaLiberadaDoPc`: roots/ls/pull, ataques `../` e `/etc/passwd` e revogação; retomada, recusa de não pareado). Contagem em `app/build/test-results` e `protocol/build/test-results`.
 3. **R8 do release**: `./gradlew :app:assembleRelease` gera `app-release-unsigned.apk` sem chave (só prova que o R8 fecha).
 4. **APK**: `app/build/outputs/apk/debug/app-debug.apk` (assinado com a chave debug padrão). Tamanho: `ls -l`. Manifesto: `~/Android/Sdk/build-tools/<v>/aapt2 dump badging <apk>` (pacote `dev.renandrop.app`, `versionName`, permissões).
 5. **Versão**: `scripts/build.sh android` roda `scripts/bump-version.py --android` (sobe o PATCH de `android/version.properties` com data em America/Sao_Paulo; não mexe na versão do PC) e depois `assembleDebug`. `versionName` do APK tem de bater com o arquivo. A tela mostra `v0.0.N · dd/mm/aaaa HH:mm` (BuildConfig).
@@ -25,7 +25,7 @@ Rode de `android/`. Sempre filtre a saída. `/home` costuma estar quase cheio: a
 Chave fora do repositório, por variáveis (`RENANDROP_KEYSTORE`, `RENANDROP_KEYSTORE_PASSWORD`, `RENANDROP_KEY_ALIAS`, `RENANDROP_KEY_PASSWORD`) ou `~/.config/RenanDrop-android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Sem isso o release sai sem assinatura. Nunca commitar `.jks`, senha ou `keystore.properties` (o `.gitignore` já bloqueia; confira `git status`).
 
 ## O que NÃO se prova sem aparelho
-Descoberta NSD real e MulticastLock, serviço em primeiro plano em segundo plano (Doze, bateria), tile na barra de configurações, folha de compartilhar vinda de outro app, notificações (Aceitar/Recusar, Abrir, Mostrar na pasta), cópia para `Downloads/RenanDrop` via MediaStore e pasta escolhida (SAF), início no boot, Tailscale instalado, velocidade em Wi-Fi real. Diga "não provado" no PR.
+Descoberta NSD real e MulticastLock, serviço em primeiro plano em segundo plano (Doze, bateria), tile na barra de configurações, folha de compartilhar vinda de outro app, notificações (Aceitar/Recusar, Abrir, Mostrar na pasta), cópia para `Downloads/RenanDrop` via MediaStore e pasta escolhida (SAF), início no boot, a tela "Pastas do PC" (navegar, buscar, Baixar e o download chegando em Transferências e em `Downloads/RenanDrop`), Tailscale instalado, velocidade em Wi-Fi real. Diga "não provado" no PR.
 
 ## Com aparelho (adb)
 - `adb devices`; `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
@@ -34,4 +34,5 @@ Descoberta NSD real e MulticastLock, serviço em primeiro plano em segundo plano
 - Fluxo mínimo: o aparelho aparece em "Encontrados" no PC e vice-versa → Parear → mesmo código de 6 dígitos nos dois → "É o mesmo código" → enviar um arquivo do PC (hash igual com `sha256sum` e `adb shell sha256sum /sdcard/Download/RenanDrop/<arquivo>`) e do celular pela folha de compartilhar.
 - Tile: puxe a barra de configurações, adicione "RenanDrop", toque com um aparelho online. Boot: ative "Iniciar com o aparelho", reinicie e confira a notificação do serviço.
 - Tela sem aparelho online: sem Tailscale o app não mostra erro (só rede local). Teste "Adicionar por nome ou IP" com `100.x.x.x`.
+- Pastas do PC: no PC ligue "Pode navegar" para o celular e libere uma pasta FICTÍCIA; no celular, ⋯ do PC › "Pastas do PC" → a pasta aparece → entrar, buscar sem acento, Voltar → Baixar um arquivo → aparece em Transferências e no `Downloads/RenanDrop` com hash igual. Revogar no PC → "Pastas do PC" mostra a recusa como instrução.
 - Prints: `adb exec-out screencap -p > /tmp/x.png`.

@@ -1,6 +1,6 @@
 ---
 name: verificar-app-pc
-description: Verifica o app do PC do RenanDrop (Tauri: janela, bandeja, instância única, --send/menu de contexto Nemo, fila, configurações, tema, versão, RAM parado, gaveta da borda). Use ao mexer em app/ (src, ui, scripts, tauri.conf.json) antes de commit ou PR.
+description: Verifica o app do PC do RenanDrop (Tauri: janela, bandeja, instância única, --send/menu de contexto Nemo, fila, configurações, pastas liberadas, tema, versão, RAM parado, gaveta da borda). Use ao mexer em app/ (src, ui, scripts, tauri.conf.json) antes de commit ou PR.
 ---
 
 # Verificar app do PC (RenanDrop)
@@ -19,6 +19,12 @@ Rode da raiz do repositório. Sempre filtre a saída. `/home` costuma estar quas
 8. **Integração**: sem `--no-integration`, em HOME temporário (`HOME=<tmp> XDG_DATA_HOME=...`), o `renandrop.nemo_action` deve existir com `Exec="…/renandrop" --send %F`. Windows: `cargo check -p renandrop --target x86_64-pc-windows-msvc` (sem toolchain, vai como "não provado").
 
 9. **Atualizações** (bloco "Atualizações" nas configurações, engrenagem com ponto de aviso): `cargo test -p renandrop` (10 testes do atualizador). Teste real em build debug com `RENANDROP_UPDATE_URL=file://<latest.json falso>` e `RENANDROP_UPDATE_PUBKEY=<chave de TESTE>`; o fluxo completo está em `verificar-release`. A opção "Procurar atualizações automaticamente" persiste; com instalação em curso Cancelar/Salvar/✕/clique fora não fecham.
+10. **Pastas liberadas** (Configurações › Pastas liberadas e item "Pode navegar nas pastas liberadas" no ⋯ do aparelho pareado): com uma pasta FICTÍCIA no scratchpad e um `renandrop-cli serve` como "celular" (comandos `roots <pcId>`, `ls <pcId> <rootId> [caminho]`, `pull <pcId> <rootId> <caminho>`):
+   - antes de ligar "Pode navegar", `roots` responde `este aparelho não tem acesso às pastas do PC`; ligar abre o modal de confirmação com o número de pastas;
+   - "Liberar pasta…" abre o seletor nativo; a lista mostra nome e caminho; Revogar tira a pasta da lista e `ls` passa a responder `pasta não liberada`;
+   - `pull` de um arquivo aparece em Transferências como "Baixado pelo aparelho: <nome>" com hash igual; `pull ../x` responde `caminho inválido`;
+   - liberar a pasta do perfil ou uma de dentro dele é recusado; liberar uma pasta acima do perfil esconde o perfil da listagem.
+   xdotool perde letras ao digitar caminhos longos sob Xvfb: use o seletor por cliques ou o CLI.
 
 10. **Gaveta da borda** (só X11; `app/src/edge.rs`, `app/ui/edge.*`; desenho em `docs/borda-da-tela.md`):
     - Receptor com `--no-edge` (senão as duas instâncias abrem gaveta) e, para ver a confirmação, `"auto_accept": false` no `config.json` do perfil dele. Precisa de um gerenciador de janelas (`metacity`) no Xvfb.

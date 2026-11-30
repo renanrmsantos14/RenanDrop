@@ -215,6 +215,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .upd-line { font-size: 13px; }
 .upd-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0; }
 .path-row { display: flex; gap: 8px; }
+.shared-list { list-style: none; margin: 2px 0; padding: 0; display: grid; gap: 6px; }
+.shared-list li { display: flex; align-items: center; gap: 8px; }
+.shared-info { display: grid; min-width: 0; flex: 1; }
+.shared-name { font-size: 13px; }
+.shared-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
 @keyframes fade { from { opacity: 0; } }
 

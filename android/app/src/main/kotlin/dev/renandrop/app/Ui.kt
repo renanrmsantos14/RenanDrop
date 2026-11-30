@@ -15,7 +15,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -340,4 +342,11 @@ object Edge {
     /** O sistema está no tema escuro? */
     fun systemDark(ctx: Context): Boolean =
         (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+}
+
+/** TextWatcher que só reage ao texto final. */
+fun watcher(f: () -> Unit) = object : TextWatcher {
+    override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+    override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+    override fun afterTextChanged(s: Editable?) = f()
 }
