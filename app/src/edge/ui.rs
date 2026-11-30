@@ -20,7 +20,6 @@ use std::time::Duration;
 use tauri::AppHandle;
 
 const URI_LIST: &str = "text/uri-list";
-const LOGO: &[u8] = include_bytes!("../../ui/logo.png");
 
 struct Card {
     id: String,
@@ -132,7 +131,7 @@ fn build(app: &AppHandle) -> Drawer {
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     head.style_context().add_class("head");
     let logo = gtk::Image::new();
-    if let Ok(pb) = gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(LOGO)) {
+    if let Ok(pb) = gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(common::LOGO)) {
         if let Some(pb) = pb.scale_simple(22, 22, gdk_pixbuf::InterpType::Bilinear) {
             logo.set_from_pixbuf(Some(&pb));
         }

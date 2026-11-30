@@ -44,3 +44,6 @@ Thumbs.db
 # gerado pelo tauri-build
 app/gen/
 .verificacao/
+
+# Python
+__pycache__/

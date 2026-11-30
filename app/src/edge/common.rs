@@ -12,6 +12,7 @@ pub const DRAWER_W: i32 = 320;
 
 pub const TITLE: &str = "Enviar para";
 pub const EMPTY: &str = "Nenhum aparelho pareado. Abra o RenanDrop para parear.";
+pub const LOGO: &[u8] = include_bytes!("../../ui/logo.png");
 pub const FOOT: &str = "Pode fechar: o envio continua na bandeja.";
 
 pub struct Job {

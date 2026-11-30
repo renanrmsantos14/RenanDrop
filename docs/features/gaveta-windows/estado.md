@@ -16,6 +16,7 @@
 | 30/11/2026 | Só arquivos reais (Explorer); anexo do Outlook depois | Arquivo virtual exige gravar temporário | Renan |
 | 30/11/2026 | Não usar o notebook Betinhos-Renan; prova no runner Windows do Actions | Pedido do Renan | Renan |
 | 30/11/2026 | Desenho em Direct2D/DirectWrite + `UpdateLayeredWindow`, sem WebView | Padrão de overlay nativo no Windows; mesma linha da gaveta GTK | Claude (assumido) |
+| 30/11/2026 | Segurança: revisado, 2 achados corrigidos (log filtrado; demais informativos) | Revisão adversarial da gaveta Windows | Claude |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |

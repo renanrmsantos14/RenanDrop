@@ -614,7 +614,9 @@ struct FileLog(Mutex<std::fs::File>);
 
 impl log::Log for FileLog {
     fn enabled(&self, m: &log::Metadata) -> bool {
-        m.level() <= log::Level::Info
+        // Info só do próprio app; das bibliotecas, apenas avisos e erros.
+        m.level() <= log::Level::Warn
+            || (m.level() <= log::Level::Info && m.target().starts_with("renandrop"))
     }
     fn log(&self, r: &log::Record) {
         use std::io::Write;

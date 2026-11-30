@@ -131,7 +131,13 @@ while (($l = [Console]::In.ReadLine()) -ne $null) {
         f = os.path.join(OUT, name + ".png")
         t0 = time.time()
         s.p.stdin.write(f + "\n"); s.p.stdin.flush()
-        r = s.p.stdout.readline().strip()
+        # readline() sem prazo prenderia o job por 45 min se o PowerShell travasse.
+        q = queue.Queue()
+        threading.Thread(target=lambda: q.put(s.p.stdout.readline()), daemon=True).start()
+        try:
+            r = q.get(timeout=15).strip()
+        except queue.Empty:
+            sys.exit(f"FALHA: o PowerShell não respondeu ao print {name} em 15 s")
         log("print", f"{name}.png ({r or 'sem resposta'}, {time.time() - t0:.2f}s)")
         return f
 

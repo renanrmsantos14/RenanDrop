@@ -165,7 +165,7 @@ mod imp {
         let (w, h) = screen();
         println!("SCREEN {w}x{h}");
         // A gaveta tem 320 px: o primeiro (único) cartão fica centrado na vertical, 160 px da borda;
-        // "fora" cai no cabeçalho da gaveta, onde não há cartão.
+        // "fora" cai num vazio da gaveta (um quarto da altura), onde não há cartão.
         let drop = match target.as_str() {
             "cartao" => (w - 160, h / 2),
             "fora" => (w - 160, h / 4),

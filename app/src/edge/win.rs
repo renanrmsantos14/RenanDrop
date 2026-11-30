@@ -52,7 +52,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
     SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-    DIB_RGB_COLORS, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    DIB_RGB_COLORS, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
@@ -83,7 +83,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_numerics::Vector2;
 
-const LOGO: &[u8] = include_bytes!("../../ui/logo.png");
 /// Distância da borda direita (pixels físicos) em que um arraste mostra a faixa.
 const EDGE_PX: i32 = 40;
 /// Há mensagens no canal.
@@ -268,6 +267,10 @@ fn on_mouse(msg: u32, pt: POINT) {
     let mut p = PRESS.get();
     match msg {
         WM_LBUTTONDOWN => {
+            // Um soltar perdido (Ctrl+Alt+Del, UAC, Win+L) deixaria a faixa presa.
+            if p.shown {
+                post(Msg::Released);
+            }
             p = Press {
                 down: Some((pt.x, pt.y)),
                 ..Press::default()
@@ -285,7 +288,7 @@ fn on_mouse(msg: u32, pt: POINT) {
                 let (cx, cy) =
                     unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
                 p.moved |= (pt.x - x0).abs() > cx || (pt.y - y0).abs() > cy;
-                if p.moved && !p.shown && pt.x >= monitor(pt.x, pt.y).0.right - EDGE_PX {
+                if p.moved && !p.shown && at_edge(pt) {
                     p.shown = true;
                     post(Msg::Strip(pt.x, pt.y));
                 }
@@ -294,6 +297,15 @@ fn on_mouse(msg: u32, pt: POINT) {
         _ => {}
     }
     PRESS.set(p);
+}
+
+/// Borda direita da área de trabalho virtual: na divisa entre monitores o pixel seguinte ainda é tela.
+fn at_edge(pt: POINT) -> bool {
+    let right = monitor(pt.x, pt.y).0.right;
+    // SAFETY: só consulta.
+    pt.x >= right - EDGE_PX
+        && unsafe { MonitorFromPoint(POINT { x: right, y: pt.y }, MONITOR_DEFAULTTONULL) }
+            .is_invalid()
 }
 
 /// Retângulo e escala (DPI / 96) do monitor sob o ponto, em pixels físicos.
@@ -415,6 +427,8 @@ struct Drawer {
     visible: bool,
     open: bool,
     dragging: bool,
+    /// Arraste do OLE dentro da janela: o gancho solta antes do `Drop`, que ainda pode demorar.
+    inside: bool,
     paths: Vec<PathBuf>,
     hover: Option<String>,
     jobs: Jobs,
@@ -438,6 +452,7 @@ impl Drawer {
             visible: false,
             open: false,
             dragging: false,
+            inside: false,
             paths: Vec::new(),
             hover: None,
             jobs: Jobs::default(),
@@ -452,7 +467,7 @@ impl Drawer {
                 Msg::Strip(x, y) => self.drag_started(x, y),
                 Msg::Released => {
                     self.dragging = false;
-                    self.maybe_close(500);
+                    self.timer_start(CLOSE, 500);
                 }
                 Msg::Transfer(t) => {
                     if let Some(finished) = self.jobs.transfer(t) {
@@ -514,6 +529,7 @@ impl Drawer {
     /// Entrou um arraste. Sem arquivos reais a gaveta nem abre: não teria o que enviar.
     fn enter(&mut self, paths: Vec<PathBuf>, pt: &POINTL) -> DROPEFFECT {
         log::info!("gaveta da borda: drag enter com {} arquivos", paths.len());
+        self.inside = true;
         self.paths = paths;
         self.over(pt)
     }
@@ -536,12 +552,14 @@ impl Drawer {
     }
 
     fn leave(&mut self) {
+        self.inside = false;
         self.set_hover(None);
         self.timer_start(LEAVE, 400);
     }
 
     /// Soltou. Fora de um cartão a origem ouve "não copiado" e a gaveta recolhe.
     fn dropped(&mut self, paths: Vec<PathBuf>, pt: &POINTL) -> DROPEFFECT {
+        self.inside = false;
         let id = self.target_at(pt);
         self.set_hover(None);
         let peer = id.and_then(|id| self.peers.iter().find(|p| p.id == id).cloned());
@@ -551,7 +569,7 @@ impl Drawer {
             peer.as_ref().map_or("nenhum cartão", |p| p.name.as_str())
         );
         let (Some(peer), false) = (peer, paths.is_empty()) else {
-            if !self.busy() {
+            if !self.jobs.busy() {
                 self.set_open(false);
             }
             return DROPEFFECT_NONE;
@@ -573,18 +591,10 @@ impl Drawer {
         }
     }
 
-    fn busy(&self) -> bool {
-        self.jobs.busy()
-    }
-
     fn settle(&mut self) {
-        if !self.busy() {
-            self.maybe_close(self.jobs.settle_ms());
+        if !self.jobs.busy() {
+            self.timer_start(CLOSE, self.jobs.settle_ms() as u32);
         }
-    }
-
-    fn maybe_close(&mut self, ms: u64) {
-        self.timer_start(CLOSE, ms as u32);
     }
 
     fn timer(&mut self, id: usize) {
@@ -592,13 +602,17 @@ impl Drawer {
             PULSE => self.pulse_tick(),
             LEAVE => {
                 self.cancel(LEAVE);
-                if !self.busy() {
+                if !self.jobs.busy() {
                     self.set_open(false);
                 }
             }
             CLOSE => {
+                // Com o arraste dentro, o timer segue repetindo até o Drop ou o DragLeave.
+                if self.inside {
+                    return;
+                }
                 self.cancel(CLOSE);
-                if !self.dragging && !self.busy() {
+                if !self.dragging && !self.jobs.busy() {
                     self.close();
                 }
             }
@@ -811,7 +825,7 @@ impl Drawer {
             0.7,
         )?;
         let ft = vt - 6.0 - 32.0;
-        if self.busy() {
+        if self.jobs.busy() {
             g.text(
                 common::FOOT,
                 &g.foot,
@@ -1236,7 +1250,7 @@ fn logo(rt: &ID2D1DCRenderTarget) -> windows::core::Result<ID2D1Bitmap> {
     unsafe {
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let stream = SHCreateMemStream(Some(LOGO)).ok_or(E_OUTOFMEMORY)?;
+        let stream = SHCreateMemStream(Some(common::LOGO)).ok_or(E_OUTOFMEMORY)?;
         let dec =
             wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
         let conv = wic.CreateFormatConverter()?;
