@@ -3,7 +3,12 @@ name: Android smoke
 # Abre o app num emulador (debug e release) e guarda o logcat. Serve para pegar a pilha de um crash na abertura.
 on:
   push:
-    branches: ["claude/**"]
+    branches: [main, "claude/**"]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-smoke.yml"
+      - "scripts/android-smoke.sh"
+  pull_request:
     paths:
       - "android/**"
       - ".github/workflows/android-smoke.yml"
@@ -14,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-smoke-${{ github.ref_name }}
+  group: android-smoke-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
