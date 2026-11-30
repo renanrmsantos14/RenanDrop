@@ -86,9 +86,9 @@ Caminhos, do melhor para o pior:
 
 ## 3. A janela fina sempre por cima
 
-- Criada no início do arraste e destruída no fim (ou depois do envio). Com o app parado não existe
-  janela nem WebView extra; a meta de menos de 50 MB parado continua valendo (o processo do envio
-  mediu ~27 MB de RSS parado com a gaveta fechada).
+- **Pré-carregada:** criada escondida quando o app abre, com a página já carregando; o arraste só a
+  mostra e o fim do arraste (ou do envio) só a esconde. Abre na hora, mas custa memória com o app
+  parado (seção 7). Se a pré-carga falhar, o arraste cria a janela na hora, como antes.
 - Tipo `Dock` no GTK (`set_type_hint`): o gerenciador de janelas a mantém por cima, sem borda, sem
   barra de tarefas e sem roubar o foco do programa de onde o arraste saiu.
 - Sempre com **320 px de largura**: recolhida, só os primeiros 6 px ficam dentro da tela; aberta,
@@ -98,7 +98,9 @@ Caminhos, do melhor para o pior:
 - Ao "entrar", o próprio Rust já abre a gaveta e guarda os caminhos: na primeira vez a página pode
   ainda estar carregando, e sem isso o ponteiro saía da faixa de 6 px antes de ela reagir. A página
   só lê esse estado (`edge_state`) depois de registrar os avisos, para nenhum cair no intervalo; se
-  o arraste acabar antes de ela carregar, o Rust fecha a janela.
+  o arraste acabar antes de ela carregar (logo depois de abrir o app), o Rust esconde a janela.
+- Como a página não recarrega, ela zera o próprio estado (envios, caminhos, destaque) ao esconder e
+  relê aparelhos e tema a cada arraste novo.
 
 ## 4. Descoberta e pareamento
 
@@ -143,14 +145,22 @@ Reaproveitados sem mudança:
 
 ## 7. Limites conhecidos do protótipo
 
-- **Tempo até a página da gaveta carregar:** o WebView nasce a cada arraste. Aqui (Xvfb, renderização
-  por software, build de depuração) levou ~4,8 s com a máquina folgada e 6–20 s com a máquina
-  carregada (load 26–41 por outras sessões). Enquanto isso a faixa e a gaveta aparecem, mas vazias;
-  se o arraste acabar antes, o Rust fecha a janela sozinho (a página nem chegou a existir), e se a
-  página carregar com o ponteiro já dentro, ela abre no estado certo (`edge_state`). Precisa medir em
-  máquina real com build de release; se continuar lento, a saída é manter o WebView vivo e escondido
-  depois do primeiro arraste (custa ~100 MB do processo do WebKit, contra a meta de 50 MB parado) ou
-  desenhar a faixa em GTK puro e criar o WebView só ao "entrar".
+- **Memória da pré-carga (o preço de abrir na hora):** com a janela criada a cada arraste, a página
+  levava ~4,8 s para carregar com a máquina folgada e 6–20 s com ela carregada (Xvfb, build de
+  depuração). Pré-carregada, abre assim que o ponteiro chega na borda. Medido parado, 75 s depois de
+  abrir, somando PSS do app e dos filhos (`smaps_rollup`), mesma máquina e mesmos argumentos:
+
+  | | Memória parado | Processos | CPU parado (30 s) |
+  |---|---|---|---|
+  | Criar a cada arraste (antes) | 16 MB | só o app | 0–10 ms |
+  | Pré-carregada (agora) | 99–118 MB | app + WebKitWebProcess + WebKitNetworkProcess | 50–60 ms |
+
+  São **+85 a +100 MB** parado e CPU desprezível (~0,2% de um núcleo). Isso estoura a meta de menos de
+  50 MB parado. Build de release não medido; o grosso é o WebKit, que é o mesmo nos dois builds.
+  Saídas se o custo pesar: pré-carregar só depois do primeiro arraste, descarregar após N minutos sem
+  uso, ou desenhar a faixa e a gaveta em GTK puro (sem WebView, poucos MB).
+- Logo depois de abrir o app a página ainda está carregando; um arraste nesse intervalo mostra a
+  faixa vazia e o Rust a esconde ao soltar.
 - Só X11. Em sessão Wayland a gaveta não liga.
 - Vários monitores: usa o monitor do ponteiro no início do arraste. Os 314 px que ficam "fora da
   tela" podem aparecer no monitor vizinho à direita, se houver.
@@ -169,6 +179,7 @@ Reaproveitados sem mudança:
 | Monitor do **ponteiro** | É para onde o usuário está olhando | Opção "sempre no monitor X" |
 | Ligada por padrão no Linux X11, com `--no-edge` para desligar | Protótipo; a chave nas configurações vem na etapa 2 | Trocar por opção salva |
 | Só aparelhos pareados | Parear exige código, não cabe num gesto | — |
+| Gaveta **pré-carregada** (pedido do Renan) | Abrir na hora vale mais que ~100 MB parado | Voltar a criar por arraste ou pré-carregar após o 1º uso |
 | `auto_accept` **não** foi mudado | Mudar o padrão de todos é decisão de produto; nos testes o receptor estava com ele desligado | Decidir se a gaveta deve sempre pedir confirmação |
 
 ## 9. Plano em etapas
@@ -204,11 +215,15 @@ entregue) e um arraste curto, que termina antes de a página carregar, não deix
 
 ![fluxo após a revisão](features/borda-da-tela/prints/6-fluxo-apos-revisao.png)
 
+Com a gaveta pré-carregada (passar por cima, confirmar, progresso, entregue), sem espera na borda:
+
+![gaveta pré-carregada](features/borda-da-tela/prints/7-pre-carregada.png)
+
 O GIF [`arraste.gif`](features/borda-da-tela/prints/arraste.gif) mostra o arraste inteiro.
 
-Memória (build de depuração, Xvfb, somando os processos filhos do WebKit): o PC parado, com a
-gaveta fechada, ficou em 63 MB; o outro lado, com a janela principal aberta, em 138 MB. O build de
-release não foi medido.
+Memória (build de depuração, Xvfb, PSS somado do app e dos filhos do WebKit, parado com
+`--hidden`): 16 MB criando a gaveta a cada arraste e 99–118 MB com ela pré-carregada (tabela na
+seção 7). O build de release não foi medido.
 
 Não provado: sessão real do Cinnamon com compositor, build de release, aparelho Android real,
 Windows, macOS e Wayland.

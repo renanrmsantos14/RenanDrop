@@ -1,6 +1,7 @@
 "use strict";
-// Gaveta da borda da tela. O Rust cria esta janela quando um arraste começa e repassa os eventos
-// de arrastar dela ("edge"); o envio usa o mesmo comando `send` da janela principal.
+// Gaveta da borda da tela. O Rust cria esta janela escondida quando o app abre, mostra-a quando um
+// arraste começa e repassa os eventos de arrastar dela ("edge"); o envio usa o mesmo comando `send`
+// da janela principal. Como a página não recarrega, o estado volta ao zero ao esconder.
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
@@ -40,11 +41,24 @@ function settle() {
   maybeClose(ok ? 2500 : 5000);
 }
 
-/** Fecha a janela quando não há arraste nem envio para mostrar. */
+/** Esconde a janela e zera o estado para o próximo arraste. */
+function close() {
+  clearTimeout(S.closeTimer);
+  clearTimeout(S.leaveTimer);
+  S.jobs.clear();
+  S.paths = [];
+  S.hover = null;
+  S.open = false;
+  document.body.classList.remove("open");
+  $("panel").hidden = true;
+  invoke("edge_close");
+}
+
+/** Esconde a janela quando não há arraste nem envio para mostrar. */
 function maybeClose(delay = 500) {
   clearTimeout(S.closeTimer);
   S.closeTimer = setTimeout(() => {
-    if (!S.dragging && !busy()) invoke("edge_close");
+    if (!S.dragging && !busy()) close();
   }, delay);
 }
 
@@ -168,7 +182,10 @@ const listening = [listen("edge", ({ payload: e }) => {
     case "drag":
       S.dragging = e.active;
       if (!e.active) maybeClose();
-      else clearTimeout(S.closeTimer);
+      else {
+        clearTimeout(S.closeTimer);
+        refresh(); // aparelhos e tema podem ter mudado desde o último arraste
+      }
       break;
   }
 }),
@@ -187,7 +204,7 @@ listen("rd", ({ payload: ev }) => {
   if (ev.finished) settle();
 })];
 
-$("close").addEventListener("click", () => invoke("edge_close"));
+$("close").addEventListener("click", close);
 
 async function refresh() {
   const snap = await invoke("snapshot");
@@ -201,7 +218,8 @@ async function refresh() {
   // Só lê o estado depois de os avisos estarem chegando, para nenhum cair no meio.
   await Promise.all(listening);
   await refresh();
-  // O arraste pode ter começado (ou até entrado na gaveta) antes de esta página carregar.
+  // O arraste pode ter começado (ou até entrado na gaveta) antes de esta página carregar
+  // (logo depois de abrir o app).
   const st = await invoke("edge_state");
   S.dragging = st.dragging;
   if (st.open) {

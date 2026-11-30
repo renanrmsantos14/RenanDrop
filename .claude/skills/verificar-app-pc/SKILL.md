@@ -23,9 +23,9 @@ Rode da raiz do repositório. Sempre filtre a saída. `/home` costuma estar quas
 10. **Gaveta da borda** (só X11; `app/src/edge.rs`, `app/ui/edge.*`; desenho em `docs/borda-da-tela.md`):
     - Receptor com `--no-edge` (senão as duas instâncias abrem gaveta) e, para ver a confirmação, `"auto_accept": false` no `config.json` do perfil dele. Precisa de um gerenciador de janelas (`metacity`) no Xvfb.
     - Fonte de arraste: uma janela GTK com `drag_source_set` e `text/uri-list` (ou o Nemo); `xdotool mousedown 1`, mover em passos e ir até `x = largura-3`. A faixa (6 px) só "entra" com movimento depois de aparecer: mexa 2 px algumas vezes em cima dela.
-    - A página da gaveta nasce a cada arraste e pode levar de 5 a 20 s no Xvfb (mais com a máquina carregada): espere na borda antes de concluir que não abriu.
-    - Esperado: faixa → gaveta "Enviar para <arquivo>" só com pareados → "Soltar para enviar" no cartão → soltar → "Confirme no <aparelho>" → Aceitar no receptor → "N% · X MB/s" com barra → "Entregue ✓" verde → janela some ~2,5 s depois (`xdotool search --name 'enviar para'` vazio). Hash igual no `--recv` do receptor.
-    - Borda: arraste curto (soltar antes de a página carregar) não deixa faixa na tela; soltar fora dos cartões não envia; aparelho fora do ar aparece apagado e não aceita.
+    - A gaveta é pré-carregada escondida quando o app abre (a página leva de 5 a 20 s no Xvfb): espere uns 30 s depois de subir o emissor; daí em diante ela abre na hora. Ela existe sempre como janela X escondida, então conte só as visíveis: `xdotool search --onlyvisible --name 'enviar para'`.
+    - Esperado: faixa → gaveta "Enviar para <arquivo>" só com pareados → "Soltar para enviar" no cartão → soltar → "Confirme no <aparelho>" → Aceitar no receptor → "N% · X MB/s" com barra → "Entregue ✓" verde → janela some ~2,5 s depois (`--onlyvisible` vazio). Hash igual no `--recv` do receptor.
+    - Borda: um segundo arraste abre limpo (sem o envio anterior); arraste curto e arraste logo depois de abrir o app (página ainda carregando) não deixam faixa na tela; RAM parada pela soma do PSS (`/proc/<pid>/smaps_rollup`) do PID guardado ao subir e dos filhos WebKit; soltar fora dos cartões não envia; aparelho fora do ar aparece apagado e não aceita.
     - Com a gaveta fechada, a RAM parado (item 7) não muda.
 
 Imprima prints com `import -window root`. Falha de pareamento ou hash: capture o log (`<perfil>/../*.log`) antes de afirmar causa.
