@@ -40,7 +40,7 @@ mod imp {
     };
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
-        DragQueryFileW, SHCreateDataObject, SHParseDisplayName, HDROP,
+        DragQueryFileW, ILFindLastID, SHCreateDataObject, SHParseDisplayName, HDROP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetCursorPos,
@@ -184,16 +184,22 @@ mod imp {
         // SAFETY: COM/OLE iniciados nesta thread, que também roda o laço do arraste.
         let effect = unsafe {
             OleInitialize(None).expect("OleInitialize");
-            let wide: Vec<u16> = std::ffi::OsStr::new(file)
-                .encode_wide()
-                .chain([0])
-                .collect();
-            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
-            SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
-                .expect("SHParseDisplayName");
+            // Como o Explorer: pasta pai + item relativo (com PIDL absoluto e pasta nula o objeto
+            // do shell não oferece CF_HDROP).
+            let path = std::path::Path::new(file);
+            let parse = |p: &std::path::Path| -> *mut ITEMIDLIST {
+                let w: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+                let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+                SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None)
+                    .expect("SHParseDisplayName");
+                pidl
+            };
+            let parent = parse(path.parent().expect("arquivo sem pasta"));
+            let full = parse(path);
+            let child = ILFindLastID(full) as *const ITEMIDLIST;
             let data: IDataObject = SHCreateDataObject(
-                None,
-                Some(&[pidl as *const ITEMIDLIST]),
+                Some(parent as *const ITEMIDLIST),
+                Some(&[child]),
                 None::<&IDataObject>,
             )
             .expect("SHCreateDataObject");
@@ -211,7 +217,11 @@ mod imp {
                     println!("LOCAL CF_HDROP com {n} arquivos");
                     ReleaseStgMedium(&mut m);
                 }
-                Err(e) => println!("LOCAL CF_HDROP erro {e}"),
+                Err(e) => {
+                    // Teste mal montado, não bug da gaveta: aborta cedo.
+                    println!("LOCAL CF_HDROP erro {e}");
+                    std::process::exit(4);
+                }
             }
             let source: IDropSource = Source.into();
 
