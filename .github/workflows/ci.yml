@@ -1,0 +1,39 @@
+name: CI
+
+# Testes do workspace Rust (core + app). Build e teste pesado roda aqui, não na máquina local:
+# faça push e leia o resultado (ci_logs / gh run view --log-failed).
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Push e pull_request do mesmo branch dividem o grupo: a execução nova cancela a antiga.
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  cargo-test:
+    name: cargo test (workspace)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Mesmas dependências do release.yml: o crate `app` (Tauri) entra no workspace.
+      - name: Dependências do Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libxdo-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+      # O repo não fixa toolchain (sem rust-toolchain.toml): usa a stable.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test
+        run: cargo test --workspace --locked

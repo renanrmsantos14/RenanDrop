@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RenanDrop: enviar para</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="edge.css">
+</head>
+<body class="edge">
+<div class="strip" aria-hidden="true"></div>
+<aside class="panel" id="panel" hidden aria-label="Enviar para um aparelho">
+  <header class="panel-head">
+    <img src="logo.png" alt="" width="22" height="22">
+    <div>
+      <h1>Enviar para</h1>
+      <p class="muted small" id="what">Solte em cima de um aparelho</p>
+    </div>
+    <button class="icon-btn" id="close" title="Fechar" aria-label="Fechar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <ul class="targets" id="targets"></ul>
+  <p class="panel-foot muted small" id="foot"></p>
+</aside>
+<div class="build-version" id="build-version" aria-hidden="true"></div>
+<script src="common.js"></script>
+<script src="edge.js"></script>
+</body>
+</html>
