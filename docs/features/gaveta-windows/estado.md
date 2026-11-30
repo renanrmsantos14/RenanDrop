@@ -1,13 +1,13 @@
 # Gaveta da borda no Windows
 
 - Nível: 2 (plataforma nova, Win32/OLE, teste em outra máquina)
-- Etapa: 6 de 7 QA (rodada 2)
-- Próximo passo: QA do Renan no PR #14 (prints novos; Windows real no notebook) · com você
+- Etapa: 7 de 7 Entregue (merge pedido por Renan em 30/11/2026 13:14)
+- Próximo passo: teste no Windows real quando houver (desfoque, tema escuro, escala, dois monitores) · com você
 - Branch e PR: feat/gaveta-windows · https://github.com/renanrmsantos14/RenanDrop/pull/14
 - Protótipo: variação B "Windows 11 puro" (rodada 2; Design da thread)
 - Go: 30/11/2026 10:17 por Renan (card); rodada 2: 30/11/2026 12:05 por Renan (card)
 - PROD: ainda não
-- Atualizado: 30/11/2026 12:35
+- Atualizado: 30/11/2026 13:14
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -47,3 +47,5 @@
 - Teste intermitente `relancar_filtra_os_argumentos` ("Text file busy") apareceu uma vez no CI, fora do código tocado.
 - Rodada 2: `cargo clippy --examples` cruzado só checa os exemplos, não o binário; use `--bins --examples` (o primeiro clippy "limpo" escondia 2 erros).
 - Rodada 2: o print 5-entregue saía antes do emissor saber do fim; o e2e agora espera o log "envio terminou".
+- Rodada 2: `KillTimer` não tira da fila um `WM_TIMER` já postado; o tique atrasado do deslizar reabria o painel fechado (pego na revisão Opus).
+- Runner sem GPU aceita o backdrop DWM mas pinta a cor de reserva: o desfoque só se prova em Windows real.
