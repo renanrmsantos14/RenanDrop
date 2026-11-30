@@ -3,7 +3,7 @@
 - Nível: 2 (protocolo novo, duas telas, superfície de segurança)
 - Etapa: 7 de 7 Entregar (PR em rascunho)
 - Próximo passo: Renan revisa o PR em rascunho e testa a tela "Pastas do PC" num aparelho Android · com você
-- Branch e PR: t3/puxar-pastas-liberadas-celular · ainda não
+- Branch e PR: t3/puxar-pastas-liberadas-celular · https://github.com/renanrmsantos14/RenanDrop/pull/6 (rascunho)
 - Protótipo: sem protótipo (UI segue os componentes existentes)
 - Go: 30/11/2026 01:00 pela thread orquestradora, por delegação do Renan ("trabalhe sozinho até entregar"; ideia escolhida por ele). Entrega só como PR em rascunho.
 - PROD: não se aplica (sem release, sem publicar)
