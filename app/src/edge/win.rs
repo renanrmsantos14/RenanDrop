@@ -375,8 +375,12 @@ fn files(data: &IDataObject) -> Vec<PathBuf> {
     };
     // SAFETY: o STGMEDIUM é nosso até o ReleaseStgMedium; o HGLOBAL de CF_HDROP é um HDROP.
     unsafe {
-        let Ok(mut m) = data.GetData(&fmt) else {
-            return Vec::new();
+        let mut m = match data.GetData(&fmt) {
+            Ok(m) => m,
+            Err(e) => {
+                log::info!("gaveta da borda: sem CF_HDROP no arraste ({e})");
+                return Vec::new();
+            }
         };
         let drop = HDROP(m.u.hGlobal.0);
         let n = DragQueryFileW(drop, u32::MAX, None);

@@ -24,11 +24,11 @@ mod imp {
         DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK,
     };
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Ole::{
-        DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY,
-        DROPEFFECT_NONE,
+        DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, ReleaseStgMedium, CF_HDROP,
+        DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
     };
     use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
     use windows::Win32::UI::HiDpi::{
@@ -39,7 +39,9 @@ mod imp {
         MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEINPUT,
     };
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-    use windows::Win32::UI::Shell::{SHCreateDataObject, SHParseDisplayName};
+    use windows::Win32::UI::Shell::{
+        DragQueryFileW, SHCreateDataObject, SHParseDisplayName, HDROP,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetCursorPos,
         GetSystemMetrics, PeekMessageW, RegisterClassW, WindowFromPoint, MSG, PM_REMOVE,
@@ -195,6 +197,22 @@ mod imp {
                 None::<&IDataObject>,
             )
             .expect("SHCreateDataObject");
+            // Diagnóstico: o que o próprio objeto de dados entrega como CF_HDROP.
+            let fmt = FORMATETC {
+                cfFormat: CF_HDROP.0,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            };
+            match data.GetData(&fmt) {
+                Ok(mut m) => {
+                    let n = DragQueryFileW(HDROP(m.u.hGlobal.0), u32::MAX, None);
+                    println!("LOCAL CF_HDROP com {n} arquivos");
+                    ReleaseStgMedium(&mut m);
+                }
+                Err(e) => println!("LOCAL CF_HDROP erro {e}"),
+            }
             let source: IDropSource = Source.into();
 
             // Quem não terminar em 40 s trava o teste: sai com erro.
