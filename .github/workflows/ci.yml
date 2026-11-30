@@ -37,3 +37,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo test
         run: cargo test --workspace --locked
+
+  # Prova ponta a ponta da gaveta da borda no Windows: arraste OLE real (examples/win_drag.rs) até a
+  # gaveta, envio a um receptor pareado, SHA-256 e prints. O runner tem sessão de desktop interativa.
+  windows-e2e:
+    name: gaveta da borda (Windows, ponta a ponta)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build (renandrop, renandrop-cli, win_drag)
+        run: cargo build -p renandrop -p renandrop-core --bins --example win_drag --locked
+      - name: Teste ponta a ponta
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force e2e-out | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          "tela: $($b.Width)x$($b.Height)"
+          New-Item -ItemType Directory -Force e2e-bin | Out-Null
+          Copy-Item target/debug/renandrop.exe, target/debug/renandrop-cli.exe, target/debug/examples/win_drag.exe e2e-bin/
+          python scripts/e2e-gaveta-windows.py e2e-bin e2e-out
+      - name: Publicar prints e logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-e2e
+          path: e2e-out/
+          if-no-files-found: warn

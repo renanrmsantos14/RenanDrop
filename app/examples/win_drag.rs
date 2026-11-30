@@ -1,0 +1,193 @@
+//! Ajudante de teste (só Windows): arrasta um arquivo de verdade (OLE `DoDragDrop`) até a gaveta
+//! da borda, movendo o mouse com `SendInput`. Usado por `scripts/e2e-gaveta-windows.py`.
+//!
+//! Uso: win_drag <arquivo> <cartao|fora|X,Y>
+//! Saída (uma linha por marco): `SCREEN WxH`, `STAGE faixa|gaveta|alvo`, `DROPEFFECT <n>`.
+//! Retorna 0 se o arraste terminou (qualquer efeito); o script decide se o efeito era o esperado.
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("win_drag só existe no Windows");
+}
+
+#[cfg(windows)]
+fn main() {
+    imp::run();
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::os::windows::ffi::OsStrExt;
+    use std::time::Duration;
+    use windows::core::{implement, BOOL, HRESULT, PCWSTR};
+    use windows::Win32::Foundation::{
+        DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK,
+    };
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Ole::{
+        DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY,
+        DROPEFFECT_NONE,
+    };
+    use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
+    use windows::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
+        MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEINPUT,
+    };
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{SHCreateDataObject, SHParseDisplayName};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+
+    /// Origem do arraste: solta quando o botão esquerdo sobe, cancela com Esc.
+    #[implement(IDropSource)]
+    struct Source;
+
+    impl IDropSource_Impl for Source_Impl {
+        fn QueryContinueDrag(&self, esc: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+            if esc.as_bool() {
+                DRAGDROP_S_CANCEL
+            } else if keys.0 & MK_LBUTTON.0 == 0 {
+                DRAGDROP_S_DROP
+            } else {
+                S_OK
+            }
+        }
+        fn GiveFeedback(&self, _: DROPEFFECT) -> HRESULT {
+            DRAGDROP_S_USEDEFAULTCURSORS
+        }
+    }
+
+    fn mouse(
+        flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS,
+        x: i32,
+        y: i32,
+    ) {
+        let (w, h) = screen();
+        let norm = |v: i32, max: i32| (v as i64 * 65535 / (max - 1).max(1) as i64) as i32;
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: norm(x, w),
+                    dy: norm(y, h),
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        // SAFETY: estrutura local válida; um único evento.
+        unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+    }
+
+    fn screen() -> (i32, i32) {
+        // SAFETY: só leitura de métricas.
+        unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+    }
+
+    fn move_to(x: i32, y: i32) {
+        mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, x, y);
+    }
+
+    /// Anda em passos curtos, como a mão: o gancho e o OLE precisam ver o caminho, não um salto.
+    fn glide(from: (i32, i32), to: (i32, i32), steps: i32) {
+        for i in 1..=steps {
+            move_to(
+                from.0 + (to.0 - from.0) * i / steps,
+                from.1 + (to.1 - from.1) * i / steps,
+            );
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    fn stage(name: &str) {
+        println!("STAGE {name}");
+        // Tempo para o script tirar o print antes do próximo movimento.
+        std::thread::sleep(Duration::from_millis(2500));
+    }
+
+    pub fn run() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let [file, target] = args.as_slice() else {
+            eprintln!("uso: win_drag <arquivo> <cartao|fora|X,Y>");
+            std::process::exit(2);
+        };
+        // Pixels reais, os mesmos que o gancho da gaveta enxerga.
+        // SAFETY: chamada de processo, antes de qualquer janela.
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        let (w, h) = screen();
+        println!("SCREEN {w}x{h}");
+        // A gaveta tem 320 px: o primeiro (único) cartão fica centrado na vertical, 160 px da borda;
+        // "fora" cai no cabeçalho da gaveta, onde não há cartão.
+        let drop = match target.as_str() {
+            "cartao" => (w - 160, h / 2),
+            "fora" => (w - 160, 30),
+            xy => match xy
+                .split_once(',')
+                .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+            {
+                Some(p) => p,
+                None => {
+                    eprintln!("alvo inválido: {xy}");
+                    std::process::exit(2);
+                }
+            },
+        };
+
+        // SAFETY: COM/OLE iniciados nesta thread, que também roda o laço do arraste.
+        let effect = unsafe {
+            OleInitialize(None).expect("OleInitialize");
+            let wide: Vec<u16> = std::ffi::OsStr::new(file)
+                .encode_wide()
+                .chain([0])
+                .collect();
+            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+            SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
+                .expect("SHParseDisplayName");
+            let data: IDataObject = SHCreateDataObject(
+                None,
+                Some(&[pidl as *const ITEMIDLIST]),
+                None::<&IDataObject>,
+            )
+            .expect("SHCreateDataObject");
+            let source: IDropSource = Source.into();
+
+            // Quem não terminar em 90 s trava o teste: sai com erro.
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(90));
+                eprintln!("tempo esgotado");
+                std::process::exit(3);
+            });
+
+            // Botão apertado no meio da tela, antes do DoDragDrop; o resto do caminho vai em outra thread.
+            let start = (w / 2, h / 2);
+            move_to(start.0, start.1);
+            std::thread::sleep(Duration::from_millis(300));
+            mouse(
+                MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE,
+                start.0,
+                start.1,
+            );
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(700));
+                glide(start, (w - 60, h / 2), 40);
+                glide((w - 60, h / 2), (w - 30, h / 2), 10);
+                stage("faixa");
+                glide((w - 30, h / 2), (w - 3, h / 2), 10);
+                std::thread::sleep(Duration::from_millis(300));
+                stage("gaveta");
+                glide((w - 3, h / 2), drop, 30);
+                stage("alvo");
+                mouse(MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE, drop.0, drop.1);
+            });
+            let mut effect = DROPEFFECT_NONE;
+            let hr = DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect);
+            println!("HRESULT {:#x}", hr.0);
+            effect
+        };
+        println!("DROPEFFECT {}", effect.0);
+    }
+}

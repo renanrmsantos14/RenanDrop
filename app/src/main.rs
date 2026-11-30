@@ -608,7 +608,40 @@ fn on_event(app: &AppHandle, ev: Event) {
     }
 }
 
+/// Log em arquivo, só quando `RENANDROP_LOG_FILE` aponta para um (testes ponta a ponta). Sem a
+/// variável o app não escreve log nenhum, como antes.
+struct FileLog(Mutex<std::fs::File>);
+
+impl log::Log for FileLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Info
+    }
+    fn log(&self, r: &log::Record) {
+        use std::io::Write;
+        if self.enabled(r.metadata()) {
+            let _ = writeln!(self.0.lock().unwrap(), "{} {}", r.level(), r.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
+fn init_log() {
+    let Some(path) = std::env::var_os("RENANDROP_LOG_FILE") else {
+        return;
+    };
+    if let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        if log::set_boxed_logger(Box::new(FileLog(Mutex::new(f)))).is_ok() {
+            log::set_max_level(log::LevelFilter::Info);
+        }
+    }
+}
+
 fn main() {
+    init_log();
     let args = parse_args();
     let profile = args.profile.clone().unwrap_or_else(default_profile_dir);
     let exe = std::env::current_exe().unwrap_or_default();
