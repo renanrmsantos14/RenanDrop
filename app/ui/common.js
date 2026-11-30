@@ -1,5 +1,5 @@
 "use strict";
-// Utilidades compartilhadas pela janela principal (app.js) e pela gaveta da borda (edge.js).
+// Utilidades da janela principal (app.js).
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {

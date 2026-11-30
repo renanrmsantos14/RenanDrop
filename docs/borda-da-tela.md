@@ -14,8 +14,8 @@ e Wayland estão descritos aqui, mas não foram implementados.
 | Peça | O que faz | Onde |
 |---|---|---|
 | Detector | Percebe que *algum* programa começou um arraste, sem varrer nada enquanto ninguém arrasta | `edge.rs`, `mod x11` |
-| Faixa | Janela de 6 px na borda direita do monitor onde está o ponteiro, sempre por cima | `edge.rs::build` |
-| Gaveta | A mesma janela, deslizada para dentro (320 px), com os aparelhos pareados | `ui/edge.js` |
+| Faixa | Janela GTK nativa de 6 px na borda direita do monitor onde está o ponteiro, sempre por cima | `edge/ui.rs` |
+| Gaveta | A mesma janela, deslizada para dentro (320 px), com os aparelhos pareados (GTK + cairo, sem WebView) | `edge/ui.rs` |
 | Envio | Soltar num cartão chama o comando `send` que a janela principal já usa (`Engine::send`) | `main.rs`, `core/src/engine.rs` |
 | Confirmação | A oferta (`offer`) do protocolo; o aparelho aceita ou recusa | `docs/protocolo.md` |
 
@@ -86,21 +86,23 @@ Caminhos, do melhor para o pior:
 
 ## 3. A janela fina sempre por cima
 
-- **Pré-carregada:** criada escondida quando o app abre, com a página já carregando; o arraste só a
-  mostra e o fim do arraste (ou do envio) só a esconde. Abre na hora, mas custa memória com o app
-  parado (seção 7). Se a pré-carga falhar, o arraste cria a janela na hora, como antes.
+- **GTK nativo, sem WebView** (padrão de mercado para esse tipo de painel: Dropover, Yoink e o
+  "Quick Share" do Windows usam widgets nativos). A janela é criada uma vez, escondida, no mesmo
+  processo e thread do Tauri; o arraste só a mostra. Abre na hora e custa poucos MB (seção 7).
+  A primeira versão usava uma página HTML/JS num WebView pré-carregado: abria na hora, mas custava
+  99–118 MB parado.
 - Tipo `Dock` no GTK (`set_type_hint`): o gerenciador de janelas a mantém por cima, sem borda, sem
   barra de tarefas e sem roubar o foco do programa de onde o arraste saiu.
-- Sempre com **320 px de largura**: recolhida, só os primeiros 6 px ficam dentro da tela; aberta,
-  a janela inteira desliza para dentro. Abrir **move**, não redimensiona, porque redimensionar no meio
-  de um arraste faz o X mandar um "saiu" falso seguido de "entrou", e a gaveta piscava.
+- Sempre com **320 px de largura** (`set_size_request`; com `set_resizable(false)` o GTK ignora
+  `resize`): recolhida, só os primeiros 6 px ficam dentro da tela; aberta, a janela inteira desliza
+  para dentro. Abrir **move**, não redimensiona, porque redimensionar no meio de um arraste faz o X
+  mandar um "saiu" falso seguido de "entrou", e a gaveta piscava.
 - Fica na borda direita do monitor onde está o ponteiro, na altura toda dele.
-- Ao "entrar", o próprio Rust já abre a gaveta e guarda os caminhos: na primeira vez a página pode
-  ainda estar carregando, e sem isso o ponteiro saía da faixa de 6 px antes de ela reagir. A página
-  só lê esse estado (`edge_state`) depois de registrar os avisos, para nenhum cair no intervalo; se
-  o arraste acabar antes de ela carregar (logo depois de abrir o app), o Rust esconde a janela.
-- Como a página não recarrega, ela zera o próprio estado (envios, caminhos, destaque) ao esconder e
-  relê aparelhos e tema a cada arraste novo.
+- Soltar é o XDND do próprio GTK (`drag_dest_set` com `text/uri-list`): a lista de caminhos vem no
+  `drag-data-received` e vai direto para `Engine::send`. O progresso chega pelos `Event::Transfer`
+  do motor, repassados à thread principal (`edge::on_event`).
+- Cores claras/escuras seguem a configuração de tema do app; avatar e barra de progresso são
+  desenhados em cairo (a `ProgressBar` do tema crescia até 40 px antes do primeiro progresso).
 
 ## 4. Descoberta e pareamento
 
@@ -145,22 +147,17 @@ Reaproveitados sem mudança:
 
 ## 7. Limites conhecidos do protótipo
 
-- **Memória da pré-carga (o preço de abrir na hora):** com a janela criada a cada arraste, a página
-  levava ~4,8 s para carregar com a máquina folgada e 6–20 s com ela carregada (Xvfb, build de
-  depuração). Pré-carregada, abre assim que o ponteiro chega na borda. Medido parado, 75 s depois de
-  abrir, somando PSS do app e dos filhos (`smaps_rollup`), mesma máquina e mesmos argumentos:
+- **Memória:** medida parada, 75 s depois de abrir, somando PSS do app e dos filhos
+  (`smaps_rollup`), build de depuração, Xvfb, mesmos argumentos:
 
   | | Memória parado | Processos | CPU parado (30 s) |
   |---|---|---|---|
-  | Criar a cada arraste (antes) | 16 MB | só o app | 0–10 ms |
-  | Pré-carregada (agora) | 99–118 MB | app + WebKitWebProcess + WebKitNetworkProcess | 50–60 ms |
+  | WebView criado a cada arraste (1ª versão) | 16 MB | só o app | 0–10 ms |
+  | WebView pré-carregado (2ª versão) | 99–118 MB | app + WebKitWebProcess + WebKitNetworkProcess | 50–60 ms |
+  | **GTK nativo (agora)** | **26 MB** (16 MB depois de um envio) | só o app | 10 ms |
 
-  São **+85 a +100 MB** parado e CPU desprezível (~0,2% de um núcleo). Isso estoura a meta de menos de
-  50 MB parado. Build de release não medido; o grosso é o WebKit, que é o mesmo nos dois builds.
-  Saídas se o custo pesar: pré-carregar só depois do primeiro arraste, descarregar após N minutos sem
-  uso, ou desenhar a faixa e a gaveta em GTK puro (sem WebView, poucos MB).
-- Logo depois de abrir o app a página ainda está carregando; um arraste nesse intervalo mostra a
-  faixa vazia e o Rust a esconde ao soltar.
+  Abre na hora (a borda→gaveta medida no roteiro inclui as pausas do `xdotool`) e fica dentro da
+  meta de menos de 50 MB parado. Build de release não medido.
 - Só X11. Em sessão Wayland a gaveta não liga.
 - Vários monitores: usa o monitor do ponteiro no início do arraste. Os 314 px que ficam "fora da
   tela" podem aparecer no monitor vizinho à direita, se houver.
@@ -179,7 +176,7 @@ Reaproveitados sem mudança:
 | Monitor do **ponteiro** | É para onde o usuário está olhando | Opção "sempre no monitor X" |
 | Ligada por padrão no Linux X11, com `--no-edge` para desligar | Protótipo; a chave nas configurações vem na etapa 2 | Trocar por opção salva |
 | Só aparelhos pareados | Parear exige código, não cabe num gesto | — |
-| Gaveta **pré-carregada** (pedido do Renan) | Abrir na hora vale mais que ~100 MB parado | Voltar a criar por arraste ou pré-carregar após o 1º uso |
+| Gaveta em **GTK nativo**, criada uma vez (pedido do Renan: "padrão de mercado") | Abre na hora com 26 MB parado, contra ~100 MB do WebView | Portar para outro toolkit nativo por sistema (Win32/AppKit) nas etapas 4–5 |
 | `auto_accept` **não** foi mudado | Mudar o padrão de todos é decisão de produto; nos testes o receptor estava com ele desligado | Decidir se a gaveta deve sempre pedir confirmação |
 
 ## 9. Plano em etapas
@@ -188,8 +185,7 @@ Reaproveitados sem mudança:
 2. **Configuração:** chave "Gaveta na borda" (ligada/desligada), lado (esquerda/direita), monitor;
    remover a dependência do `--no-edge`.
 3. **Medir em máquina real** (Cinnamon com compositor, build de release): tempo até a faixa,
-   memória durante e depois. Se o primeiro arraste ainda falhar, aquecer o WebView só no primeiro
-   arraste (já é o caso) ou deixar a faixa nativa GTK sem WebView até "entrar".
+   memória durante e depois.
 4. **Windows:** gancho `WH_MOUSE_LL` + janela tool/topmost; testar com Explorer, Chrome e Outlook
    (anexos arrastados vêm como arquivo virtual `CFSTR_FILEDESCRIPTOR`, que precisa de tratamento).
 5. **macOS:** `NSPanel` + monitor global; testar Finder, Safari e Mail.
@@ -221,9 +217,18 @@ Com a gaveta pré-carregada (passar por cima, confirmar, progresso, entregue), s
 
 O GIF [`arraste.gif`](features/borda-da-tela/prints/arraste.gif) mostra o arraste inteiro.
 
-Memória (build de depuração, Xvfb, PSS somado do app e dos filhos do WebKit, parado com
-`--hidden`): 16 MB criando a gaveta a cada arraste e 99–118 MB com ela pré-carregada (tabela na
-seção 7). O build de release não foi medido.
+Memória (build de depuração, Xvfb, PSS somado do app e dos filhos, parado com
+`--hidden`): 16 MB criando a gaveta a cada arraste, 99–118 MB com ela pré-carregada e 26 MB com a
+gaveta GTK nativa (tabela na seção 7). O build de release não foi medido.
+
+Gaveta em GTK nativo (faixa, gaveta destacada, confirmar no aparelho, progresso, entregue), mesmo
+arquivo de 300 MB com SHA-256 igual (`5a5c2af421c558d6…`):
+
+![gaveta GTK](features/borda-da-tela/prints/8-gtk-fluxo.png)
+
+![tela inteira](features/borda-da-tela/prints/9-gtk-tela-inteira.png)
+
+GIF da versão GTK: [`arraste-gtk.gif`](features/borda-da-tela/prints/arraste-gtk.gif).
 
 Não provado: sessão real do Cinnamon com compositor, build de release, aparelho Android real,
 Windows, macOS e Wayland.
