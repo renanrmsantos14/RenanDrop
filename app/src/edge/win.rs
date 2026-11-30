@@ -578,9 +578,11 @@ impl Drawer {
                     self.timer_start(CLOSE, 500);
                 }
                 Msg::Transfer(t) => {
+                    let state = t.state.clone();
                     if let Some(finished) = self.jobs.transfer(t) {
                         self.render();
                         if finished {
+                            log::info!("gaveta da borda: envio terminou ({state})");
                             self.settle();
                         }
                     }

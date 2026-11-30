@@ -262,7 +262,7 @@ def main():
 
     # 1 + 2) Soltar no cartão.
     b.drain()
-    eff, _ = run_drag_async(shots, b, src)
+    eff, _ = run_drag_async(shots, b, src, app_log)
     log_txt = open(app_log, encoding="utf-8").read()
     check("cenário 1: faixa mostrada (log)", "faixa mostrada" in log_txt)
     check("cenário 1: drag enter com 1 arquivo (log)", "drag enter com 1 arquivos" in log_txt)
@@ -286,13 +286,13 @@ def main():
     log("visual", f"fundo {fundo}; fontes {fontes}")
 
     json.dump({"resultados": results, "memoria": mem, "arquivo_mb": SIZE_MB, "tempos": tempos, "fundo": fundo, "fontes": fontes},
-              open(os.path.join(OUT, "resultado.json"), "w"), ensure_ascii=False, indent=2)
+              open(os.path.join(OUT, "resultado.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     ok = all(r["ok"] for r in results.values())
     log("--", "RESULTADO: " + ("TUDO OK" if ok else "HOUVE FALHA"))
     return 0 if ok else 1
 
 
-def run_drag_async(shots, recv, src):
+def run_drag_async(shots, recv, src, app_log):
     """Arraste até o cartão; enquanto o receptor não aceitar, tira os prints de confirmação/progresso/entregue."""
     last_prog = 0.0
     p = subprocess.Popen([DRAG, src, "cartao"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -335,8 +335,13 @@ def run_drag_async(shots, recv, src):
             progress += 1
             shots.shot(f"4-progresso-{progress:02d}")
     if finished is not None:
-        time.sleep(0.7)
+        # O emissor sabe do fim depois do receptor: o print espera a gaveta desenhar "Entregue".
+        end = time.time() + 10
+        while time.time() < end and "envio terminou" not in open(app_log, encoding="utf-8").read():
+            time.sleep(0.2)
+        time.sleep(0.3)
         shots.shot("5-entregue")
+        check("cenário 2: gaveta soube do fim do envio (log)", "envio terminou (done)" in open(app_log, encoding="utf-8").read())
     check("cenário 2: 'Confirme no ...' (offer chegou ao receptor)", offered)
     check("cenário 2: receptor concluiu (done)", bool(finished) and finished.get("state") == "done", json.dumps(finished)[:200] if finished else "sem fim")
     if p.poll() is None:
@@ -351,6 +356,6 @@ if __name__ == "__main__":
         code = e.code if isinstance(e, SystemExit) and isinstance(e.code, int) else 1
         if not (isinstance(e, SystemExit) and isinstance(e.code, int)):
             log("ERRO", repr(e))
-        json.dump({"resultados": results, "memoria": mem, "erro": repr(e)}, open(os.path.join(OUT, "resultado.json"), "w"),
+        json.dump({"resultados": results, "memoria": mem, "erro": repr(e)}, open(os.path.join(OUT, "resultado.json"), "w", encoding="utf-8"),
                   ensure_ascii=False, indent=2)
     sys.exit(code)
