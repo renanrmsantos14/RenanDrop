@@ -4,8 +4,9 @@ Arrastar qualquer arquivo (do gerenciador de arquivos, do navegador, de qualquer
 borda direita da tela abre uma gaveta com os aparelhos pareados. Soltar em cima de um envia na hora,
 com progresso na gaveta e confirmação no aparelho.
 
-Estado: **protótipo funcionando no Linux X11** (`app/src/edge.rs`, `app/ui/edge.*`). Windows, macOS
-e Wayland estão descritos aqui, mas não foram implementados.
+Estado: **funcionando no Linux X11** (`app/src/edge.rs`, `app/src/edge/ui.rs`) e **no Windows**
+(`app/src/edge/win.rs`, provado no runner do GitHub Actions). macOS e Wayland estão descritos aqui,
+mas não foram implementados.
 
 ![Arraste até a borda, soltar no celular, confirmar e entregar](features/borda-da-tela/prints/arraste.gif)
 
@@ -57,20 +58,30 @@ Caminhos, do melhor para o pior:
 3. O protótipo detecta `WAYLAND_DISPLAY` e não liga a gaveta (registra no log), em vez de falhar no
    meio do caminho.
 
-### Windows (não implementado)
+### Windows (implementado: `app/src/edge/win.rs`)
 
-- **Janela:** `WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE` (não aparece na barra de
-  tarefas, fica por cima, não rouba o foco) e `RegisterDragDrop` com um `IDropTarget` (OLE). O Tauri
-  já registra o `IDropTarget` do WebView2, então a parte de soltar vem pronta.
-- **Detecção do início:** o Windows não publica "começou um arraste" para terceiros. Opções:
-  1. gancho de mouse de baixo nível (`SetWindowsHookEx(WH_MOUSE_LL)`) que marca botão pressionado e
-     deslocamento maior que `SM_CXDRAG`; com o botão ainda pressionado, mostra a faixa quando o
-     ponteiro passa a ~40 px da borda. Simples e barato, mas também dispara em seleção de texto e
-     arraste de janela; a faixa some sozinha se nada entrar nela.
-  2. faixa de 1–2 px sempre presente, transparente e sem clique fora do arraste
-     (`WS_EX_TRANSPARENT` até chegar um `DragEnter`). Não depende de gancho, mas a janela existe o
-     tempo todo.
-  Recomendação: começar pela opção 1, sem WebView até a faixa ser necessária, igual ao Linux.
+- **Detecção:** gancho `WH_MOUSE_LL` numa thread própria, só botão e posição (nunca teclado), O(1)
+  por evento. Com o botão esquerdo pressionado, deslocamento maior que `SM_CXDRAG` e o ponteiro a
+  ≤ 40 px da borda direita da área de trabalho (não a divisa entre dois monitores), mostra a faixa.
+  Arraste de janela ou seleção de texto também mostra a faixa; ela some ao soltar o botão.
+- **Janelas:** duas, `WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE`, criadas e desenhadas uma vez
+  escondidas na inicialização (pré-aquecidas). A **faixa** (6 px, altura do monitor) é `WS_EX_LAYERED`, um DIB
+  na cor de destaque do usuário (`AccentColor` do DWM) que pulsa pela opacidade. O **painel** (320 px) flutua
+  dentro da área de trabalho (`rcWork`, sem cobrir a barra de tarefas) com 12 px de margem e desliza da borda
+  em 120 ms (ease-out), com o primeiro quadro no mesmo tick do `DragEnter`.
+- **Visual Windows 11:** acrílico do sistema (`DWMSBT_TRANSIENTWINDOW` + `DwmExtendFrameIntoClientArea(-1)`),
+  cantos `DWMWCP_ROUND`, modo escuro do DWM conforme `AppsUseLightTheme`. O DWM só mostra o acrílico em janela
+  ativa: `WM_NCACTIVATE` é repassado como "ativa" sem ativar a janela. Sem acrílico (Windows 10, DWM recusou)
+  o fundo é sólido no tom do tema. Direct2D num `ID2D1HwndRenderTarget` com alfa pré-multiplicado; fontes
+  Segoe UI Variable Text (reserva Segoe UI) e ícones Segoe Fluent Icons (reserva Segoe MDL2 Assets). Sem WebView.
+- **Tempos** (QPC, logados como `edge-timing faixa_ms=..` e `gaveta_ms=..`): no runner do Actions, build debug,
+  gatilho → faixa 0,6–0,7 ms e `DragEnter` → primeiro quadro do painel 2,8–3,4 ms (meta ≤ 16 ms). No runner o
+  DWM aceita o acrílico mas desenha a cor de reserva opaca; o desfoque só se vê em Windows real.
+- **Soltar:** `RegisterDragDrop` com `IDropTarget` próprio, só `CF_HDROP` (arquivo real). Anexo do
+  Outlook (`CFSTR_FILEDESCRIPTOR`) fica para depois.
+- **Prova:** job `windows-e2e` do CI (`scripts/e2e-gaveta-windows.py` + `app/examples/win_drag.rs`,
+  que faz um `DoDragDrop` real com `SendInput`). Prints em `docs/features/gaveta-windows/prints/`; o
+  e2e falha se algum tempo passar de 16 ms.
 - Antivírus às vezes olha torto para ganchos globais de mouse; o binário assinado ajuda.
 
 ### macOS (não implementado)
@@ -155,6 +166,7 @@ Reaproveitados sem mudança:
   | WebView criado a cada arraste (1ª versão) | 16 MB | só o app | 0–10 ms |
   | WebView pré-carregado (2ª versão) | 99–118 MB | app + WebKitWebProcess + WebKitNetworkProcess | 50–60 ms |
   | **GTK nativo (agora)** | **26 MB** (16 MB depois de um envio) | só o app | 10 ms |
+  | **Windows, Direct2D + acrílico** (runner do Actions, debug) | **36,4 MB** Working Set (9,6 MB privados) | só o app | não medido |
 
   Abre na hora (a borda→gaveta medida no roteiro inclui as pausas do `xdotool`) e fica dentro da
   meta de menos de 50 MB parado. Build de release não medido.
@@ -186,7 +198,8 @@ Reaproveitados sem mudança:
    remover a dependência do `--no-edge`.
 3. **Medir em máquina real** (Cinnamon com compositor, build de release): tempo até a faixa,
    memória durante e depois.
-4. **Windows:** gancho `WH_MOUSE_LL` + janela tool/topmost; testar com Explorer, Chrome e Outlook
+4. **Windows:** feito (gancho `WH_MOUSE_LL`, faixa em camadas e painel com acrílico do Windows 11 em
+   Direct2D, abrindo em menos de 4 ms no runner); falta testar em Windows real com Explorer, Chrome e Outlook
    (anexos arrastados vêm como arquivo virtual `CFSTR_FILEDESCRIPTOR`, que precisa de tratamento).
 5. **macOS:** `NSPanel` + monitor global; testar Finder, Safari e Mail.
 6. **Wayland:** layer-shell para wlroots/KDE; avaliar extensão para GNOME.

@@ -8,7 +8,7 @@
 //! `drag_finish`) acontece com o estado emprestado: os sinais voltam a pegar o estado e um
 //! empréstimo duplo derrubaria o app.
 
-use crate::App;
+use super::common::{self, Jobs, Mark, DRAWER_W, STRIP_W};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, gdk_pixbuf, glib, pango};
 use renandrop_core::{PeerView, TransferView};
@@ -17,19 +17,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
-/// Larguras em pixels lógicos.
-const STRIP_W: i32 = 6;
-const DRAWER_W: i32 = 320;
 const URI_LIST: &str = "text/uri-list";
-const LOGO: &[u8] = include_bytes!("../../ui/logo.png");
-
-struct Job {
-    tid: String,
-    peer: PeerView,
-    t: Option<TransferView>,
-}
 
 struct Card {
     id: String,
@@ -62,11 +52,7 @@ struct Drawer {
     /// Soltou em (x, y); o envio sai quando a lista de arquivos chegar.
     dropped: Option<(i32, i32)>,
     hover: Option<String>,
-    jobs: Vec<Job>,
-    /// Chamadas a `send` ainda sem resposta (a varredura de uma pasta grande demora).
-    sending: u32,
-    /// Avisos de transferência chegados antes da resposta de `send`.
-    early: Vec<TransferView>,
+    jobs: Jobs,
     leave_timer: Option<glib::SourceId>,
     close_timer: Option<glib::SourceId>,
 }
@@ -145,15 +131,15 @@ fn build(app: &AppHandle) -> Drawer {
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     head.style_context().add_class("head");
     let logo = gtk::Image::new();
-    if let Ok(pb) = gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(LOGO)) {
+    if let Ok(pb) = gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(common::LOGO)) {
         if let Some(pb) = pb.scale_simple(22, 22, gdk_pixbuf::InterpType::Bilinear) {
             logo.set_from_pixbuf(Some(&pb));
         }
     }
     let titles = gtk::Box::new(gtk::Orientation::Vertical, 2);
     titles.set_hexpand(true);
-    let title = label("Enviar para", &["title"]);
-    let what = label("Solte em cima de um aparelho", &["muted", "small"]);
+    let title = label(common::TITLE, &["title"]);
+    let what = label(&common::what(&[]), &["muted", "small"]);
     titles.pack_start(&title, false, false, 0);
     titles.pack_start(&what, false, false, 0);
     let close = gtk::Button::with_label("✕");
@@ -178,7 +164,7 @@ fn build(app: &AppHandle) -> Drawer {
     let foot = label("", &["muted", "small", "foot"]);
     foot.set_xalign(0.5);
     foot.set_line_wrap(true);
-    let version = label(&version_text(), &["version"]);
+    let version = label(&common::version_text(), &["version"]);
     version.set_xalign(1.0);
 
     panel.pack_start(&head, false, false, 0);
@@ -252,9 +238,7 @@ fn build(app: &AppHandle) -> Drawer {
         asked: false,
         dropped: None,
         hover: None,
-        jobs: Vec::new(),
-        sending: 0,
-        early: Vec::new(),
+        jobs: Jobs::default(),
         leave_timer: None,
         close_timer: None,
     }
@@ -353,58 +337,27 @@ impl Drawer {
             }
             return Some(false);
         };
-        self.sending += 1;
-        let (app, paths, ids) = (self.app.clone(), self.paths.clone(), vec![peer.id.clone()]);
-        std::thread::spawn(move || {
-            let r = app
-                .state::<App>()
-                .engine
-                .send(&ids, paths)
-                .map_err(|e| e.to_string());
-            let _ = app.run_on_main_thread(move || {
-                with(|d| d.sent(peer, r));
+        let app = self.app.clone();
+        self.jobs
+            .send(&self.app, peer, self.paths.clone(), move |peer, r| {
+                let _ = app.run_on_main_thread(move || {
+                    with(|d| d.sent(peer, r));
+                });
             });
-        });
         self.draw();
         Some(true)
     }
 
     fn sent(&mut self, peer: PeerView, r: Result<Vec<String>, String>) {
-        self.sending -= 1;
-        match r {
-            Ok(ids) => {
-                for tid in ids {
-                    let t = self.early.iter().rev().find(|t| t.id == tid).cloned();
-                    self.jobs.push(Job {
-                        tid,
-                        peer: peer.clone(),
-                        t,
-                    });
-                }
-            }
-            Err(e) => self.jobs.push(Job {
-                tid: String::new(),
-                t: Some(failed(&peer, e)),
-                peer,
-            }),
-        }
-        if self.sending == 0 {
-            self.early.clear();
-        }
+        self.jobs.sent(peer, r);
         self.draw();
         self.settle();
     }
 
     fn transfer(&mut self, t: TransferView) {
-        let Some(j) = self.jobs.iter_mut().find(|j| j.tid == t.id) else {
-            // O motor avisa antes de `send` responder; um envio rápido pode até terminar nesse meio-tempo.
-            if self.sending > 0 {
-                self.early.push(t);
-            }
+        let Some(finished) = self.jobs.transfer(t) else {
             return;
         };
-        let finished = t.finished;
-        j.t = Some(t);
         self.draw();
         if finished {
             self.settle();
@@ -413,12 +366,7 @@ impl Drawer {
 
     fn busy(&self) -> bool {
         // `dropped`: soltou, mas a origem ainda não entregou a lista (pasta grande, navegador).
-        self.sending > 0
-            || self.dropped.is_some()
-            || self
-                .jobs
-                .iter()
-                .any(|j| j.t.as_ref().is_none_or(|t| !t.finished))
+        self.jobs.busy() || self.dropped.is_some()
     }
 
     /// Com todos os envios encerrados, fecha depois de dar tempo de ler o resultado.
@@ -426,11 +374,7 @@ impl Drawer {
         if self.busy() {
             return;
         }
-        let ok = self
-            .jobs
-            .iter()
-            .all(|j| j.t.as_ref().is_some_and(|t| t.state == "done"));
-        self.maybe_close(if ok { 2500 } else { 5000 });
+        self.maybe_close(self.jobs.settle_ms());
     }
 
     /// Esconde a janela quando não há arraste nem envio para mostrar.
@@ -477,14 +421,8 @@ impl Drawer {
 
     /// Relê aparelhos e tema do motor.
     fn reload(&mut self) {
-        let e = &self.app.state::<App>().engine;
-        self.peers = e.peers();
-        let theme = e.settings().theme;
-        let dark = match theme.as_str() {
-            "dark" => true,
-            "light" => false,
-            _ => system_dark(),
-        };
+        let (peers, dark) = common::load(&self.app, system_dark);
+        self.peers = peers;
         if self.dark != Some(dark) {
             self.dark = Some(dark);
             DARK.store(dark, Ordering::Relaxed);
@@ -514,59 +452,15 @@ impl Drawer {
         p.online.then(|| p.id.clone())
     }
 
-    fn job_for(&self, peer_id: &str) -> Option<&Job> {
-        self.jobs.iter().rev().find(|j| j.peer.id == peer_id)
-    }
-
-    fn sub(&self, p: &PeerView) -> String {
-        if self.hover.as_deref() == Some(p.id.as_str()) {
-            return "Soltar para enviar".into();
-        }
-        if let Some(j) = self.job_for(&p.id) {
-            let Some(t) = &j.t else {
-                return "Preparando…".into();
-            };
-            return match t.state.as_str() {
-                "waiting" => format!("Confirme no {}", p.name),
-                "done" => "Entregue ✓".into(),
-                "declined" => "Recusado no aparelho".into(),
-                "failed" | "cancelled" => t.error.clone().unwrap_or("Não foi enviado".into()),
-                _ if t.total > 0 => {
-                    format!("{}% · {}/s", t.bytes * 100 / t.total, fmt_bytes(t.speed))
-                }
-                _ => "Conectando…".into(),
-            };
-        }
-        match (p.online, p.route.as_deref()) {
-            (false, _) => "Fora do ar".into(),
-            (true, Some("tailnet")) => "Pelo Tailscale".into(),
-            _ => "Na rede local".into(),
-        }
-    }
-
     fn draw_what(&self) {
-        let n = self.paths.len();
-        let t = match n {
-            0 => "Solte em cima de um aparelho".to_string(),
-            1 => self.paths[0]
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            _ => format!("{n} itens"),
-        };
-        self.what.set_text(&t);
+        self.what.set_text(&common::what(&self.paths));
     }
 
     fn draw(&mut self) {
         if !self.open {
             return;
         }
-        let mut paired: Vec<PeerView> = self.peers.iter().filter(|p| p.paired).cloned().collect();
-        paired.sort_by(|a, b| {
-            b.online
-                .cmp(&a.online)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        let paired = common::paired(&self.peers);
         // Recria os cartões só quando a lista muda: recriar sob o ponteiro apagaria o destaque.
         let same = paired.len() == self.cards.len()
             && paired.iter().zip(&self.cards).all(|(p, c)| p.id == c.id);
@@ -579,10 +473,7 @@ impl Drawer {
                 self.list.pack_start(&c.root, false, false, 0);
             }
             if paired.is_empty() {
-                let e = label(
-                    "Nenhum aparelho pareado. Abra o RenanDrop para parear.",
-                    &["muted", "empty"],
-                );
+                let e = label(common::EMPTY, &["muted", "empty"]);
                 e.set_xalign(0.5);
                 e.set_line_wrap(true);
                 self.list.pack_start(&e, false, false, 0);
@@ -590,8 +481,7 @@ impl Drawer {
             self.list.show_all();
         }
         for (p, c) in paired.iter().zip(&self.cards) {
-            let j = self.job_for(&p.id);
-            let t = j.and_then(|j| j.t.as_ref());
+            let v = self.jobs.card(p, self.hover.as_deref());
             let sc = c.root.style_context();
             for k in ["off", "hover", "ok", "bad", "busy"] {
                 sc.remove_class(k);
@@ -599,32 +489,25 @@ impl Drawer {
             if !p.online {
                 sc.add_class("off");
             }
-            if self.hover.as_deref() == Some(p.id.as_str()) {
+            if v.hover {
                 sc.add_class("hover");
             }
-            match t {
-                Some(t) if t.finished => sc.add_class(if t.state == "done" { "ok" } else { "bad" }),
-                _ if j.is_some() => sc.add_class("busy"),
-                _ => {}
+            if let Some(m) = v.mark {
+                sc.add_class(match m {
+                    Mark::Busy => "busy",
+                    Mark::Ok => "ok",
+                    Mark::Bad => "bad",
+                });
             }
-            c.sub.set_text(&self.sub(p));
-            let failed = t.is_some_and(|t| t.finished && t.state != "done");
-            c.bar.set_visible(j.is_some() && !failed);
-            let frac = match t {
-                Some(t) if t.state == "done" => 1.0,
-                Some(t) if t.total > 0 => (t.bytes as f64 / t.total as f64).min(1.0),
-                _ => 0.0,
-            };
-            c.frac.set(frac);
+            c.sub.set_text(&v.sub);
+            c.bar.set_visible(v.bar.is_some());
+            c.frac.set(v.bar.unwrap_or(0.0));
             c.bar.queue_draw();
             c.avatar.queue_draw();
         }
         self.draw_what();
-        self.foot.set_text(if self.busy() {
-            "Pode fechar: o envio continua na bandeja."
-        } else {
-            ""
-        });
+        self.foot
+            .set_text(if self.busy() { common::FOOT } else { "" });
     }
 }
 
@@ -650,7 +533,7 @@ fn card(p: &PeerView) -> Card {
     avatar.set_size_request(44, 44);
     avatar.set_valign(gtk::Align::Center);
     avatar.style_context().add_class("avatar");
-    let phone = is_phone(&p.name);
+    let phone = common::is_phone(&p.name);
     avatar.connect_draw(move |w, cr| {
         draw_avatar(w, cr, phone);
         glib::Propagation::Stop
@@ -686,26 +569,6 @@ fn card(p: &PeerView) -> Card {
         sub,
         bar,
         frac,
-    }
-}
-
-fn failed(peer: &PeerView, error: String) -> TransferView {
-    TransferView {
-        id: String::new(),
-        dir: "send".into(),
-        peer_id: peer.id.clone(),
-        peer_name: peer.name.clone(),
-        state: "failed".into(),
-        summary: String::new(),
-        files: 0,
-        bytes: 0,
-        total: 0,
-        speed: 0.0,
-        error: Some(error),
-        path: None,
-        started: 0,
-        finished: true,
-        route: None,
     }
 }
 
@@ -778,16 +641,6 @@ fn rounded(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     cr.close_path();
 }
 
-fn is_phone(name: &str) -> bool {
-    let n = name.to_lowercase();
-    [
-        "celular", "phone", "android", "pixel", "galaxy", "moto", "xiaomi", "redmi", "tablet",
-        "ipad",
-    ]
-    .iter()
-    .any(|k| n.contains(k))
-}
-
 /// Monitor sob o ponteiro (coordenadas do X, em pixels do aparelho), em pixels lógicos.
 fn monitor_at(x: i32, y: i32) -> gdk::Rectangle {
     let Some(dpy) = gdk::Display::default() else {
@@ -818,65 +671,28 @@ fn system_dark() -> bool {
 }
 
 fn accents(dark: bool) -> ((f64, f64, f64), (f64, f64, f64)) {
-    let rgb = |h: u32| {
-        (
-            ((h >> 16) & 255) as f64 / 255.0,
-            ((h >> 8) & 255) as f64 / 255.0,
-            (h & 255) as f64 / 255.0,
-        )
-    };
-    if dark {
-        (rgb(0x6b8bff), rgb(0x9a79ff))
-    } else {
-        (rgb(0x3f6bff), rgb(0x7a4dff))
-    }
+    let p = common::palette(dark);
+    (common::rgb(p.accent), common::rgb(p.accent2))
 }
 
-fn fmt_bytes(n: f64) -> String {
-    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    if n < 1.0 {
-        return "0 B".into();
-    }
-    let i = ((n.ln() / 1024f64.ln()).floor() as usize).min(U.len() - 1);
-    let v = n / 1024f64.powi(i as i32);
-    let s = if v >= 100.0 || i == 0 {
-        format!("{v:.0}")
-    } else {
-        format!("{v:.1}")
-    };
-    format!("{s} {}", U[i]).replace('.', ",")
-}
-
-/// Selo de versão do canto: `v0.0.3 · 27/11/2026 19:32` (a data já vem no fuso de São Paulo).
-fn version_text() -> String {
-    let v = crate::version();
-    let ver = v["version"].as_str().unwrap_or("0.0.0");
-    let built = v["built"].as_str().unwrap_or("");
-    let when = match (
-        built.get(0..4),
-        built.get(5..7),
-        built.get(8..10),
-        built.get(11..16),
-    ) {
-        (Some(y), Some(m), Some(d), Some(hm)) => format!(" · {d}/{m}/{y} {hm}"),
-        _ => String::new(),
-    };
-    format!("v{ver}{when}")
-}
-
-/// As mesmas cores do app (ui/style.css), só para a janela `.edge`.
+/// As cores do app só para a janela `.edge`.
 fn css(dark: bool) -> String {
-    let (surface, surface2, border, text, muted, accent, accent2, ink, ok, bad) = if dark {
-        (
-            "#171b27", "#1f2433", "#2a3042", "#eceff7", "#98a1ba", "#6b8bff", "#9a79ff", "#0b0e17",
-            "#4cd08a", "#ff7584",
-        )
-    } else {
-        (
-            "#ffffff", "#eef1f8", "#dde2ee", "#161a26", "#667089", "#3f6bff", "#7a4dff", "#ffffff",
-            "#158a52", "#c62f3e",
-        )
-    };
+    let p = common::palette(dark);
+    let hex = |c: u32| format!("#{c:06x}");
+    let (surface, surface2, border, text, muted) = (
+        hex(p.surface),
+        hex(p.surface2),
+        hex(p.border),
+        hex(p.text),
+        hex(p.muted),
+    );
+    let (accent, accent2, ink, ok, bad) = (
+        hex(p.accent),
+        hex(p.accent2),
+        hex(p.ink),
+        hex(p.ok),
+        hex(p.bad),
+    );
     format!(
         "window.edge {{ background: transparent; color: {text}; }}
 window.edge.open {{ background: {surface}; }}
