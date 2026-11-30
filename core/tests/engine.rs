@@ -508,6 +508,36 @@ fn celular_navega_e_puxa_so_com_as_duas_chaves() {
 }
 
 #[test]
+fn revogar_cancela_download_em_andamento() {
+    let (pc, cel) = (node("PC"), node("Celular"));
+    pair(&pc, &cel);
+    let tmp = tempfile::tempdir().unwrap();
+    let pasta = tmp.path().join("PastaDeTeste");
+    pseudo(&pasta.join("grande.bin"), 300_000_000, 3);
+    pc.eng.set_peer_browse(&cel.eng.id(), true).unwrap();
+    let d = pc.eng.share_dir(&pasta).unwrap();
+    let (eng, pcid, root) = (cel.eng.clone(), pc.eng.id(), d.id.clone());
+    let h = std::thread::spawn(move || eng.remote_pull(&pcid, &root, "grande.bin"));
+    wait(&pc.rx, 20, |e| match e {
+        Event::Transfer(t) if t.dir == "send" && t.bytes > 0 => Some(()),
+        _ => None,
+    });
+    pc.eng.unshare_dir(&d.id).unwrap();
+    assert!(
+        h.join().unwrap().is_err(),
+        "o download não pode terminar depois de revogar"
+    );
+    assert_eq!(wait_final(&pc.rx, 20).state, "cancelled");
+    // A vaga do aparelho foi liberada: um novo pedido é recusado pela pasta, não por "em andamento".
+    let e = cel
+        .eng
+        .remote_pull(&pc.eng.id(), &d.id, "grande.bin")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("não liberada"), "{e}");
+}
+
+#[test]
 fn pedidos_demais_sao_recusados() {
     let (pc, cel) = (node("PC"), node("Celular"));
     pair(&pc, &cel);

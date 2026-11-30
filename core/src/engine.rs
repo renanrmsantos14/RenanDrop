@@ -12,7 +12,8 @@ use crate::tailnet::{self, route_of, Remote};
 use crate::transfer::*;
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
@@ -213,7 +214,8 @@ struct Inner {
     conns: AtomicUsize,
     stop: AtomicBool,
     rate: RateLimit,
-    pulling: Mutex<HashSet<String>>,
+    /// Download em andamento por aparelho → id da pasta liberada de onde ele sai.
+    pulling: Mutex<HashMap<String, String>>,
     seq: AtomicUsize,
 }
 
@@ -592,13 +594,36 @@ impl Engine {
     /// Liga ou desliga o acesso do aparelho às pastas liberadas.
     pub fn set_peer_browse(&self, id: &str, v: bool) -> Result<()> {
         self.inner.store.update_peer(id, |p| p.can_browse = v)?;
+        if !v {
+            self.cancel_pulls(|peer, _| peer == id);
+        }
         self.emit(Event::Peers);
         Ok(())
     }
 
     /// Caminhos que nunca podem ser navegados (o perfil guarda a chave privada).
+    /// As parciais de recebimento também: no Windows, `.RENANDROP-PARTIAL` ou o nome 8.3 passariam
+    /// pela recusa por nome em `rel_parts`, mas não pela comparação do caminho canônico.
     fn deny(&self) -> Vec<PathBuf> {
-        vec![self.inner.store.dir.clone()]
+        vec![
+            self.inner.store.dir.clone(),
+            self.settings().recv_dir.join(".renandrop-partial"),
+        ]
+    }
+
+    /// Cancela os downloads pedidos por aparelhos que perderam o acesso (`hit(aparelho, pasta)`).
+    fn cancel_pulls(&self, hit: impl Fn(&str, &str) -> bool) {
+        let peers: Vec<String> = (self.inner.pulling.lock().unwrap().iter())
+            .filter(|(peer, root)| hit(peer, root))
+            .map(|(peer, _)| peer.clone())
+            .collect();
+        let jobs = self.inner.jobs.lock().unwrap().clone();
+        for j in jobs
+            .iter()
+            .filter(|j| j.id.starts_with('p') && peers.contains(&j.peer_id))
+        {
+            j.prog.lock().unwrap().cancel.store(true, SeqCst);
+        }
     }
 
     pub fn share_dir(&self, path: &std::path::Path) -> Result<SharedDir> {
@@ -610,6 +635,7 @@ impl Engine {
     /// Revoga uma pasta: vale a partir do próximo pedido de qualquer aparelho.
     pub fn unshare_dir(&self, id: &str) -> Result<()> {
         self.update_settings(|s| s.shared_dirs.retain(|d| d.id != id))?;
+        self.cancel_pulls(|_, root| root == id);
         Ok(())
     }
 
@@ -647,6 +673,7 @@ impl Engine {
 
     pub fn unpair(&self, id: &str) -> Result<()> {
         self.inner.store.remove_peer(id)?;
+        self.cancel_pulls(|peer, _| peer == id);
         self.emit(Event::Peers);
         Ok(())
     }
@@ -1276,22 +1303,14 @@ impl Engine {
                 Err(e) => send_reject(&mut w, e.to_string()),
             },
             Msg::Pull { root, path } => {
-                let (item, local) = match browse::pull_item(dirs, &deny, &root, &path) {
+                let (item, local, file) = match browse::pull_item(dirs, &deny, &root, &path) {
                     Ok(v) => v,
                     Err(e) => return send_reject(&mut w, e.to_string()),
                 };
-                if !self
-                    .inner
-                    .pulling
-                    .lock()
-                    .unwrap()
-                    .insert(peer_id.to_string())
-                {
+                let Some(_slot) = PullSlot::take(&self.inner.pulling, peer_id, &root) else {
                     return send_reject(&mut w, "já há um download em andamento");
-                }
-                let res = self.run_pull(&peer, item, local, r, w, ctl, &settings.device_name);
-                self.inner.pulling.lock().unwrap().remove(peer_id);
-                res
+                };
+                self.run_pull(&peer, item, local, file, r, w, ctl, &settings.device_name)
             }
             _ => unreachable!(),
         }
@@ -1305,6 +1324,7 @@ impl Engine {
         peer: &Peer,
         item: Item,
         local: PathBuf,
+        file: File,
         r: Reader,
         w: Writer,
         ctl: TcpStream,
@@ -1340,7 +1360,7 @@ impl Engine {
             prog: job.prog.lock().unwrap().clone(),
             on_stage: self.stage_cb(&job),
         };
-        match send_on(&params, r, w, ctl, &items, &tid) {
+        match send_on(&params, r, w, ctl, &items, &tid, Some(&file)) {
             Ok(()) => self.finish_job(&job, "done", None),
             Err(SendError::Cancelled) => self.finish_job(&job, "cancelled", None),
             Err(SendError::Declined(r)) => self.finish_job(&job, "declined", Some(r)),
@@ -1386,4 +1406,32 @@ fn bind_listener(first: u16, exact: bool) -> Result<(TcpListener, u16)> {
         "porta {first} indisponível: {}",
         last.map(|e| e.to_string()).unwrap_or_default()
     ))
+}
+
+/// Vaga de download de um aparelho; sai do mapa mesmo se o envio entrar em pânico.
+struct PullSlot<'a> {
+    map: &'a Mutex<HashMap<String, String>>,
+    peer: String,
+}
+
+impl<'a> PullSlot<'a> {
+    fn take(map: &'a Mutex<HashMap<String, String>>, peer: &str, root: &str) -> Option<Self> {
+        let mut m = map.lock().unwrap();
+        if m.contains_key(peer) {
+            return None;
+        }
+        m.insert(peer.to_string(), root.to_string());
+        Some(Self {
+            map,
+            peer: peer.to_string(),
+        })
+    }
+}
+
+impl Drop for PullSlot<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut m) = self.map.lock() {
+            m.remove(&self.peer);
+        }
+    }
 }

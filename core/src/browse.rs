@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Result};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
-use std::fs;
+use std::fs::{self, File};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -54,8 +54,8 @@ pub struct Entry {
 
 /// Valida a pasta escolhida pelo dono e cria a entrada da lista branca (id aleatório).
 pub fn new_shared(path: &Path, existing: &[SharedDir], deny: &[PathBuf]) -> Result<SharedDir> {
-    let canon = fs::canonicalize(path)
-        .map_err(|_| anyhow!("não encontrei a pasta {}", path.display()))?;
+    let canon =
+        fs::canonicalize(path).map_err(|_| anyhow!("não encontrei a pasta {}", path.display()))?;
     if !canon.is_dir() {
         bail!("escolha uma pasta");
     }
@@ -110,13 +110,18 @@ fn rel_parts(path: &str) -> Option<Vec<&str>> {
             || c == ".renandrop-partial"
             || c.len() > MAX_NAME
             || c.chars()
-                .any(|ch| ch.is_control() || ch == '\\' || ch == ':');
+                .any(|ch| ch.is_control() || ch == '\\' || ch == ':' || is_bidi(ch));
         if bad {
             return None;
         }
         out.push(c);
     }
     Some(out)
+}
+
+/// Marcas de direção de texto (U+202E e afins): fazem `fotoexe.jpg` aparecer na tela para um `.exe`.
+fn is_bidi(ch: char) -> bool {
+    matches!(ch, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Erro com texto que pode voltar para o cliente (sem revelar caminhos do PC).
@@ -136,7 +141,12 @@ pub fn resolve(
         .iter()
         .find(|d| d.id == root)
         .ok_or_else(|| deny_err("pasta não liberada"))?;
-    let base = fs::canonicalize(&d.path).map_err(|_| deny_err("pasta indisponível no PC"))?;
+    // A raiz foi guardada canônica; se hoje ela resolve para outro lugar (trocada por um link),
+    // a liberação não vale mais.
+    let base = fs::canonicalize(&d.path)
+        .ok()
+        .filter(|b| *b == d.path)
+        .ok_or_else(|| deny_err("pasta indisponível no PC"))?;
     let parts = rel_parts(path).ok_or_else(|| deny_err("caminho inválido"))?;
     let mut t = base.clone();
     for p in parts {
@@ -162,8 +172,10 @@ pub fn list(
     }
     let mut out = Vec::new();
     let mut scan_cut = false;
-    for e in fs::read_dir(&dir).map_err(|_| deny_err("sem permissão para ler a pasta"))? {
-        if out.len() == MAX_SCAN {
+    let rd = fs::read_dir(&dir).map_err(|_| deny_err("sem permissão para ler a pasta"))?;
+    // Conta o que foi lido, não o que foi aceito: uma pasta cheia de itens filtrados também custa.
+    for (i, e) in rd.enumerate() {
+        if i == MAX_SCAN {
             scan_cut = true;
             break;
         }
@@ -203,15 +215,22 @@ pub fn list(
     Ok((out, truncated))
 }
 
-/// Confere o pedido de download e devolve o item da oferta (só o nome do arquivo) e o caminho local.
+/// Confere o pedido de download e devolve o item da oferta (só o nome do arquivo), o caminho local
+/// e o arquivo já aberto. Abrir aqui e conferir que o aberto é o mesmo do caminho canônico fecha a
+/// janela em que um componente trocado por symlink levaria a leitura para fora da pasta.
 pub fn pull_item(
     dirs: &[SharedDir],
     deny: &[PathBuf],
     root: &str,
     path: &str,
-) -> Result<(Item, PathBuf)> {
+) -> Result<(Item, PathBuf, File)> {
     let (_, target) = resolve(dirs, deny, root, path)?;
-    let m = fs::metadata(&target).map_err(|_| deny_err("não encontrado"))?;
+    let file = File::open(&target).map_err(|_| deny_err("não encontrado"))?;
+    let m = file.metadata().map_err(|_| deny_err("não encontrado"))?;
+    let again = fs::canonicalize(&target).ok();
+    if again.as_deref() != Some(target.as_path()) || !same_file(&m, &target) {
+        return Err(deny_err("fora da pasta liberada"));
+    }
     if !m.is_file() {
         return Err(deny_err("só dá para baixar arquivos"));
     }
@@ -223,7 +242,20 @@ pub fn pull_item(
         .and_then(|n| n.to_str())
         .ok_or_else(|| deny_err("nome de arquivo inválido"))?
         .to_string();
-    Ok((file_item(name, &m), target))
+    Ok((file_item(name, &m), target, file))
+}
+
+/// O arquivo aberto (`m`) é o que está agora em `p`, sem seguir links no último componente.
+#[cfg(unix)]
+fn same_file(m: &fs::Metadata, p: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(p).is_ok_and(|n| n.dev() == m.dev() && n.ino() == m.ino())
+}
+
+/// Sem `file_index` estável no Windows; fica a reconferência do caminho canônico.
+#[cfg(not(unix))]
+fn same_file(_: &fs::Metadata, _: &Path) -> bool {
+    true
 }
 
 /// Janela deslizante de pedidos por aparelho.
@@ -361,7 +393,16 @@ mod tests {
         );
         assert!(rel_parts(&"a/".repeat(3000)).is_none());
         assert!(rel_parts(&"x".repeat(256)).is_none());
-        assert!(rel_parts(".renandrop-partial/x").is_none(), "parciais não se navegam");
+        assert!(
+            rel_parts(".renandrop-partial/x").is_none(),
+            "parciais não se navegam"
+        );
+        for bidi in ["foto\u{202E}gpj.exe", "a\u{2066}b", "x\u{200F}"] {
+            assert!(
+                rel_parts(bidi).is_none(),
+                "{bidi:?}: marca de direção engana o nome"
+            );
+        }
     }
 
     #[test]
@@ -391,7 +432,7 @@ mod tests {
             assert!(pull_item(&d, &[], id, bad).is_err(), "{bad}");
         }
         assert!(resolve(&d, &[], "id-falso", "").is_err());
-        let (item, p) = pull_item(&d, &[], id, "sub/ok.txt").unwrap();
+        let (item, p, _) = pull_item(&d, &[], id, "sub/ok.txt").unwrap();
         assert_eq!(item.path, "ok.txt");
         assert!(p.ends_with("sub/ok.txt"));
         assert!(pull_item(&d, &[], id, "sub").is_err(), "pasta não se baixa");
@@ -418,6 +459,51 @@ mod tests {
         assert!(list(&d, &[], id, "pasta-fora").is_err());
         assert!(pull_item(&d, &[], id, "pasta-fora/segredo.txt").is_err());
         assert!(pull_item(&d, &[], id, "link-dentro.txt").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn raiz_trocada_por_link_deixa_de_valer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pub_ = tmp.path().join("liberada");
+        let fora = tmp.path().join("fora");
+        fs::create_dir_all(&pub_).unwrap();
+        fs::create_dir_all(&fora).unwrap();
+        fs::write(fora.join("segredo.txt"), b"x").unwrap();
+        let d = shared(&pub_);
+        let id = &d[0].id;
+        fs::remove_dir(&pub_).unwrap();
+        std::os::unix::fs::symlink(&fora, &pub_).unwrap();
+        assert!(list(&d, &[], id, "").is_err());
+        assert!(pull_item(&d, &[], id, "segredo.txt").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parciais_bloqueadas_pelo_caminho_mesmo_com_atalho() {
+        let tmp = tempfile::tempdir().unwrap();
+        let recv = tmp.path().join("recebidos");
+        fs::create_dir_all(recv.join(".renandrop-partial")).unwrap();
+        fs::write(recv.join(".renandrop-partial/x.part"), b"x").unwrap();
+        std::os::unix::fs::symlink(recv.join(".renandrop-partial"), recv.join("atalho")).unwrap();
+        let deny = vec![recv.join(".renandrop-partial")];
+        let d = vec![new_shared(&recv, &[], &deny).unwrap()];
+        let id = &d[0].id;
+        assert!(pull_item(&d, &deny, id, "atalho/x.part").is_err());
+        assert!(list(&d, &deny, id, "atalho").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn arquivo_trocado_depois_de_aberto_e_detectado() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a.txt"), tmp.path().join("b.txt"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        let m = File::open(&a).unwrap().metadata().unwrap();
+        assert!(same_file(&m, &a));
+        fs::rename(&b, &a).unwrap();
+        assert!(!same_file(&m, &a), "outro arquivo no mesmo caminho");
     }
 
     #[test]
@@ -463,7 +549,11 @@ mod tests {
         let (e, truncated) = list(&d, &[], &d[0].id, "").unwrap();
         assert!(truncated);
         assert_eq!(e.len(), MAX_ENTRIES);
-        assert_eq!((e[0].name.as_str(), e[0].dir), ("zpasta", true), "a pasta sobrevive ao corte");
+        assert_eq!(
+            (e[0].name.as_str(), e[0].dir),
+            ("zpasta", true),
+            "a pasta sobrevive ao corte"
+        );
         let small = tempfile::tempdir().unwrap();
         fs::write(small.path().join("b.txt"), b"bb").unwrap();
         fs::create_dir(small.path().join("Z")).unwrap();
