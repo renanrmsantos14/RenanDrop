@@ -250,7 +250,8 @@ def main():
     check("cenário 3: fora do cartão -> DROPEFFECT_NONE", eff == 0, f"efeito={eff}")
     check("cenário 3: nada chegou ao receptor", not got and not arquivos, f"eventos={len(got)} arquivos={len(arquivos)}")
     log_txt = open(app_log, encoding="utf-8").read()
-    check("cenário 3: log 'drop ... nenhum cartão'", "em nenhum cartão" in log_txt)
+    # Fora de um cartão o DragOver responde NONE e o OLE nem chama Drop: não pode haver "drop" no log.
+    check("cenário 3: gaveta viu o arraste e nenhum drop foi despachado", "drag enter com 1 arquivos" in log_txt and "gaveta da borda: drop com" not in log_txt)
     time.sleep(2)
 
     # 1 + 2) Soltar no cartão.
