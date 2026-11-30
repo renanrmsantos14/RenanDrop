@@ -1,11 +1,15 @@
 name: Release
 
-# Só roda quando alguém dispara à mão (Actions > Release > Run workflow). Nenhum push nem pull request aciona.
+# Roda a cada push na main e publica só se app/version.json tiver versão maior que a última tag
+# (o PR sobe a versão com scripts/bump-version.py); sem versão nova, pula sem erro.
+# Também dá para disparar à mão (Actions > Release > Run workflow), inclusive como rascunho.
 # Segredos (cadastrados na interface do GitHub, nunca no arquivo): ver docs/release.md.
 #   RELEASE_ED25519_KEY      chave privada de assinatura do app do PC (hex, 64 caracteres)
 #   ANDROID_KEYSTORE_B64     keystore .jks em base64        (opcional: sem eles o APK é pulado)
 #   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       rascunho:
@@ -48,20 +52,27 @@ jobs:
           # A versão embutida no binário tem de ser maior que a última tag, senão o atualizador entra em laço.
           ultima=$(git tag -l 'v*' --sort=-v:refname | head -n1)
           if [ -n "$ultima" ]; then
-            python3 - "$versao" "${ultima#v}" <<'PY'
+            if ! python3 - "$versao" "${ultima#v}" <<'PY'
           import sys
           nova, antiga = (tuple(int(p) for p in v.split(".")) for v in sys.argv[1:3])
           if nova <= antiga:
-              sys.exit(f"::error::a versão {sys.argv[1]} não é maior que a última tag v{sys.argv[2]}; rode scripts/build.sh e faça commit")
+              sys.exit(1)
           PY
+            then
+              # Push sem versão nova: nada a publicar. À mão, é engano de quem disparou.
+              [ "$GITHUB_EVENT_NAME" = "push" ] && { echo "::notice::versão $versao não é maior que $ultima; sem release"; exit 0; }
+              echo "::error::a versão $versao não é maior que a última tag $ultima; rode scripts/bump-version.py e faça commit"; exit 1
+            fi
           fi
           if gh release view "v$versao" >/dev/null 2>&1; then
+            [ "$GITHUB_EVENT_NAME" = "push" ] && { echo "::notice::o release v$versao já existe"; exit 0; }
             echo "::error::o release v$versao já existe"; exit 1
           fi
           echo "versao=$versao" >> "$GITHUB_OUTPUT"
 
   linux:
     needs: versao
+    if: needs.versao.outputs.versao != ''
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -92,6 +103,7 @@ jobs:
 
   windows:
     needs: versao
+    if: needs.versao.outputs.versao != ''
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -117,6 +129,7 @@ jobs:
 
   android:
     needs: versao
+    if: needs.versao.outputs.versao != ''
     runs-on: ubuntu-latest
     env:
       KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -161,7 +174,7 @@ jobs:
 
   publicar:
     needs: [versao, linux, windows, android]
-    if: ${{ !cancelled() && needs.versao.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.android.result != 'failure' }}
+    if: ${{ !cancelled() && needs.versao.result == 'success' && needs.versao.outputs.versao != '' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.android.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
