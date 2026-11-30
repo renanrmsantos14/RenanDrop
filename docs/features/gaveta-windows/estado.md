@@ -22,7 +22,7 @@
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
 | 1 | Lógica compartilhada (`edge/common.rs`) + gaveta Windows (`edge/win.rs`): gancho, janela, `IDropTarget`, desenho, estados | — | 1–4 e 6 | `cargo check --target x86_64-pc-windows-msvc`, clippy; CI Linux verde (cenário 5) | Opus | passou (check cruzado: clippy Windows e Linux, fmt, 13 testes; não rodou em Windows real) |
-| 2 | Teste ponta a ponta no runner Windows: ajudante que faz `DoDragDrop` real de um arquivo com `SendInput`, receptor CLI pareado, prints e SHA-256 | 1 | 1–4, 6 | job `windows-e2e` verde, prints como artefato | Sonnet | feito: run verde https://github.com/renanrmsantos14/RenanDrop/actions/runs/46438463435 (arraste OLE real no runner `windows-latest`, 1024x768; faixa, gaveta, "Confirme no Celular do Renan", progresso, "Entregue ✓"; 200 MB com SHA-256 igual; soltar fora = DROPEFFECT_NONE e nada recebido; parado: Working Set 30,9 MB, Private 5,6 MB; prints em `prints/`) |
+| 2 | Teste ponta a ponta no runner Windows: ajudante que faz `DoDragDrop` real de um arquivo com `SendInput`, receptor CLI pareado, prints e SHA-256 | 1 | 1–4, 6 | job `windows-e2e` verde, prints como artefato | Sonnet | feito: run verde https://github.com/renanrmsantos14/RenanDrop/actions/runs/46440775057 (arraste OLE real no runner `windows-latest`, 1024x768; faixa, gaveta, "Confirme no Celular do Renan", progresso, "Entregue ✓"; 200 MB com SHA-256 igual; soltar fora = DROPEFFECT_NONE e nada recebido; parado: Working Set 30,9 MB, Private 5,6 MB; prints em `prints/`) |
 | 3 | Doc (`docs/borda-da-tela.md`, seções Windows, 7, 9, 10) e prints no PR | 2 | — | revisão | Sonnet | pendente |
 
 ## Ações críticas (só nível 3)
