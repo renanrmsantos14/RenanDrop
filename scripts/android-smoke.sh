@@ -9,9 +9,12 @@ run() {
   adb install -r "$apk" || { echo "install falhou: $tag"; fail=1; return; }
   adb logcat -c
   adb shell am start -W -n dev.renandrop.app/.MainActivity
-  sleep 12
+  sleep 10
+  adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT teste \
+    -n dev.renandrop.app/.ShareActivity
+  sleep 5
   adb logcat -d > "smoke/$tag.log"
-  if adb shell pidof dev.renandrop.app >/dev/null; then
+  if ! grep -q "FATAL EXCEPTION" "smoke/$tag.log" && adb shell pidof dev.renandrop.app >/dev/null; then
     echo "== $tag: app vivo"
   else
     echo "== $tag: APP MORREU"; fail=1
