@@ -206,8 +206,18 @@ fn replace_aside(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Apaga o `.old` deixado por uma atualização anterior (chamado ao iniciar).
-pub fn cleanup_old(exe: &Path) {
-    let _ = std::fs::remove_file(sibling(exe, ".old"));
+/// Depois de `--relaunch` o processo anterior pode ainda segurar o arquivo no Windows por um
+/// instante; `tries` dá novas chances, de 250 ms em 250 ms.
+pub fn cleanup_old(exe: &Path, tries: u32) {
+    let old = sibling(exe, ".old");
+    for i in 0..tries.max(1) {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        if !old.exists() || std::fs::remove_file(&old).is_ok() {
+            return;
+        }
+    }
 }
 
 /// Abre o executável novo com os mesmos argumentos do atual (menos `--send`, `--hidden` e `--relaunch`).
@@ -453,7 +463,7 @@ mod tests {
         replace_aside(&t, b"v2").unwrap();
         assert_eq!(fs::read(&t).unwrap(), b"v2");
         assert_eq!(fs::read(sibling(&t, ".old")).unwrap(), b"v1");
-        cleanup_old(&t);
+        cleanup_old(&t, 1);
         assert!(!sibling(&t, ".old").exists());
         // Sem o executável atual (nada a renomear): erro e nada criado.
         let n = d.path().join("outro.exe");
