@@ -46,9 +46,9 @@ O nome do arquivo precisa ser o nome do asset (`renandrop-linux-x86_64`, `renand
 
 ## Publicar
 
-A versão do app é a de `app/version.json` (sobe com `scripts/build.sh`; o `release.yml` recusa versão que não seja maior que a última tag).
+A versão do app é a de `app/version.json`. Quem sobe é o `release.yml`, no merge: não suba à mão no PR (`scripts/build.sh --sem-bump` para compilar localmente sem mexer nela).
 
-**A. Pelo workflow** (roda sozinho a cada push na `main` e publica só quando a versão de `app/version.json` é maior que a última tag; sem versão nova, pula. Também dá para disparar à mão em Actions > Release > Run workflow). Compila Linux (ubuntu-22.04) e Windows, assina com o segredo, confere com a chave embutida e cria o release com `renandrop-linux-x86_64`, `.sig`, `renandrop-windows-x86_64.exe`, `.sig`, `RenanDrop.apk` (se houver keystore) e `SHA256SUMS`. A opção "rascunho" cria o release sem torná-lo visível para o atualizador; fora da `main` só rascunho é aceito.
+**A. Pelo workflow** (automático: todo merge na `main` que mexe em `app/`, `core/`, `android/` ou nos `Cargo.*` sobe o PATCH, grava o commit `chore(release): versão X [skip ci]` na `main` e publica; o Android só sobe se `android/` mudou desde a última tag. Docs e CI não disparam. Para forçar uma versão: Actions > Release > Run workflow, na `main`). Compila Linux (ubuntu-22.04) e Windows, assina com o segredo, confere com a chave embutida e cria o release com `renandrop-linux-x86_64`, `.sig`, `renandrop-windows-x86_64.exe`, `.sig`, `RenanDrop.apk` (se houver keystore) e `SHA256SUMS`.
 
 **B. À mão** (assina e confere só o Linux; para `--publicar` é obrigatório informar `RENANDROP_WIN_EXE`, senão os apps do Windows mostram erro de atualização; o APK é opcional):
 
