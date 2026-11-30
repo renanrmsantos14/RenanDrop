@@ -26,35 +26,9 @@ const S = {
 };
 
 /* ---------- utilidades ---------- */
-function h(tag, props = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v == null || v === false) continue;
-    if (k === "class") el.className = v;
-    else if (k === "text") el.textContent = v;
-    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "checked" || k === "value" || k === "disabled" || k === "hidden") el[k] = v;
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
-  return el;
-}
-const $ = (id) => document.getElementById(id);
 const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
-const base = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 const initial = (n) => (n || "?").trim().charAt(0).toUpperCase();
 
-function fmtBytes(n) {
-  if (!n) return "0 B";
-  const u = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), u.length - 1);
-  const v = n / 1024 ** i;
-  return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`.replace(".", ",");
-}
-const SP = "America/Sao_Paulo";
-function fmtDate(d) {
-  return new Intl.DateTimeFormat("pt-BR", { timeZone: SP, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(d).replace(",", "");
-}
 function fmtShort(ms) {
   return new Intl.DateTimeFormat("pt-BR", { timeZone: SP, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms)).replace(",", "");
 }
@@ -89,12 +63,6 @@ const raf = (() => {
   };
 })();
 
-function applyTheme(t) {
-  const el = document.documentElement;
-  if (t === "light" || t === "dark") el.dataset.theme = t;
-  else delete el.dataset.theme;
-}
-
 /* ---------- carga e eventos ---------- */
 async function load() {
   const snap = await call("snapshot");
@@ -102,8 +70,7 @@ async function load() {
   S.snap = snap;
   applyTheme(snap.settings.theme);
   markUpdate();
-  const v = snap.version || {};
-  $("build-version").textContent = `v${v.version || "0.0.0"} · ${v.built ? fmtDate(new Date(v.built)) : ""}`;
+  showVersion(snap.version);
   for (const ev of snap.pending) openPrompt(ev);
   await pullStaged();
   renderAll();

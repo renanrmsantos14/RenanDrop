@@ -1,13 +1,13 @@
 ---
 name: verificar-app-pc
-description: Verifica o app do PC do RenanDrop (Tauri: janela, bandeja, instância única, --send/menu de contexto Nemo, fila, configurações, tema, versão, RAM parado). Use ao mexer em app/ (src, ui, scripts, tauri.conf.json) antes de commit ou PR.
+description: Verifica o app do PC do RenanDrop (Tauri: janela, bandeja, instância única, --send/menu de contexto Nemo, fila, configurações, tema, versão, RAM parado, gaveta da borda). Use ao mexer em app/ (src, ui, scripts, tauri.conf.json) antes de commit ou PR.
 ---
 
 # Verificar app do PC (RenanDrop)
 
 Rode da raiz do repositório. Sempre filtre a saída. `/home` costuma estar quase cheio: apague `target/debug` ao terminar.
 
-1. **Compila**: `cargo build -p renandrop 2>&1 | tail -3` (sem warnings); `cargo clippy -p renandrop -- -D warnings`; `node --check app/ui/app.js`.
+1. **Compila**: `cargo build -p renandrop 2>&1 | tail -3` (sem warnings); `cargo clippy -p renandrop -- -D warnings`; `for f in app/ui/*.js; do node --check $f; done`. Mudou algo em `app/ui/`? Dê `touch app/src/main.rs` antes de compilar, senão o binário segue com os arquivos antigos embutidos.
 2. **Duas instâncias sob Xvfb** (`Xvfb :99 &`, `DISPLAY=:99`): perfis, portas e `--ctrl-port` separados e `--no-integration` (não escreve no HOME):
    `renandrop --profile <A> --port 47821 --ctrl-port 47819 --name "PC Casa" --recv <rA> --no-integration` e a B com 47831/47820/"Notebook".
    Nunca use `pkill -f renandrop` (mata o próprio shell); use `pkill -x renandrop`.
@@ -19,5 +19,13 @@ Rode da raiz do repositório. Sempre filtre a saída. `/home` costuma estar quas
 8. **Integração**: sem `--no-integration`, em HOME temporário (`HOME=<tmp> XDG_DATA_HOME=...`), o `renandrop.nemo_action` deve existir com `Exec="…/renandrop" --send %F`. Windows: `cargo check -p renandrop --target x86_64-pc-windows-msvc` (sem toolchain, vai como "não provado").
 
 9. **Atualizações** (bloco "Atualizações" nas configurações, engrenagem com ponto de aviso): `cargo test -p renandrop` (10 testes do atualizador). Teste real em build debug com `RENANDROP_UPDATE_URL=file://<latest.json falso>` e `RENANDROP_UPDATE_PUBKEY=<chave de TESTE>`; o fluxo completo está em `verificar-release`. A opção "Procurar atualizações automaticamente" persiste; com instalação em curso Cancelar/Salvar/✕/clique fora não fecham.
+
+10. **Gaveta da borda** (só X11; `app/src/edge.rs`, `app/ui/edge.*`; desenho em `docs/borda-da-tela.md`):
+    - Receptor com `--no-edge` (senão as duas instâncias abrem gaveta) e, para ver a confirmação, `"auto_accept": false` no `config.json` do perfil dele. Precisa de um gerenciador de janelas (`metacity`) no Xvfb.
+    - Fonte de arraste: uma janela GTK com `drag_source_set` e `text/uri-list` (ou o Nemo); `xdotool mousedown 1`, mover em passos e ir até `x = largura-3`. A faixa (6 px) só "entra" com movimento depois de aparecer: mexa 2 px algumas vezes em cima dela.
+    - A página da gaveta nasce a cada arraste e pode levar de 5 a 20 s no Xvfb (mais com a máquina carregada): espere na borda antes de concluir que não abriu.
+    - Esperado: faixa → gaveta "Enviar para <arquivo>" só com pareados → "Soltar para enviar" no cartão → soltar → "Confirme no <aparelho>" → Aceitar no receptor → "N% · X MB/s" com barra → "Entregue ✓" verde → janela some ~2,5 s depois (`xdotool search --name 'enviar para'` vazio). Hash igual no `--recv` do receptor.
+    - Borda: arraste curto (soltar antes de a página carregar) não deixa faixa na tela; soltar fora dos cartões não envia; aparelho fora do ar aparece apagado e não aceita.
+    - Com a gaveta fechada, a RAM parado (item 7) não muda.
 
 Imprima prints com `import -window root`. Falha de pareamento ou hash: capture o log (`<perfil>/../*.log`) antes de afirmar causa.
