@@ -87,19 +87,35 @@ class Cli:
 class Shots:
     """PowerShell residente: CopyFromScreen com CAPTUREBLT (sem ele janelas em camadas, como a gaveta, saem em branco)."""
     PS = r'''
-Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Dpi { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
-[void][Dpi]::SetProcessDPIAware()
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
+public class Cap {
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+  [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, int rop);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+  [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+  public static void Init() { SetProcessDPIAware(); }
+  // SRCCOPY | CAPTUREBLT: sem CAPTUREBLT janelas em camadas (a gaveta) saem em branco.
+  public static void Save(string path) {
+    int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+    IntPtr dc = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(dc), bmp = CreateCompatibleBitmap(dc, w, h);
+    IntPtr old = SelectObject(mem, bmp);
+    BitBlt(mem, 0, 0, w, h, dc, 0, 0, 0x40CC0020);
+    SelectObject(mem, old);
+    using (Image img = Image.FromHbitmap(bmp)) { img.Save(path, ImageFormat.Png); }
+    DeleteObject(bmp); DeleteDC(mem); ReleaseDC(IntPtr.Zero, dc);
+  }
+}
+"@
+[Cap]::Init()
 while (($l = [Console]::In.ReadLine()) -ne $null) {
-  $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $op = [System.Drawing.CopyPixelOperation]::SourceCopy -bor [System.Drawing.CopyPixelOperation]::CaptureBlt
-  $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size, $op)
-  $bmp.Save($l, [System.Drawing.Imaging.ImageFormat]::Png)
-  $g.Dispose(); $bmp.Dispose()
-  [Console]::Out.WriteLine("ok")
+  try { [Cap]::Save($l); [Console]::Out.WriteLine("ok") } catch { [Console]::Out.WriteLine("erro: " + $_.Exception.Message) }
 }
 '''
 
@@ -130,6 +146,8 @@ def sha(p):
 
 def ps_json(cmd):
     r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", cmd], capture_output=True, text=True)
+    if not r.stdout.strip():
+        return []
     try:
         return json.loads(r.stdout)
     except ValueError:
@@ -141,7 +159,7 @@ def memory(pid):
                   f"@{{n='private_mb';e={{[math]::Round($_.PrivateMemorySize64/1MB,1)}}}} | ConvertTo-Json -Compress")
     kids = ps_json(f"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}' | ForEach-Object {{ $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; "
                    "if ($p) { [pscustomobject]@{name=$p.ProcessName; ws_mb=[math]::Round($p.WorkingSet64/1MB,1); private_mb=[math]::Round($p.PrivateMemorySize64/1MB,1)} } }) | ConvertTo-Json -Compress")
-    return {"processo": own, "filhos": kids}
+    return {"processo": own, "filhos": kids or []}
 
 
 def run_drag(shots, src, alvo, prefix):
@@ -266,6 +284,7 @@ def run_drag_async(shots, recv, src):
     offered = False
     finished = None
     progress = 0
+    effect_at = 0
     end = time.time() + 150
     while time.time() < end and finished is None:
         try:
@@ -275,8 +294,13 @@ def run_drag_async(shots, recv, src):
                 shots.shot(names.get(line.split()[1], line.split()[1]))
             if line.startswith("DROPEFFECT "):
                 effect = int(line.split()[1])
+                effect_at = time.time()
         except queue.Empty:
             pass
+        if effect is not None and not offered and time.time() - effect_at > 20:
+            break  # soltou e nada chegou ao receptor
+        if p.poll() is not None and effect is None and out.empty():
+            break  # o ajudante morreu sem resultado
         for e in recv.drain():
             if e.get("type") == "offer" and not offered:
                 offered = True
@@ -295,7 +319,8 @@ def run_drag_async(shots, recv, src):
         shots.shot("5-entregue")
     check("cenário 2: 'Confirme no ...' (offer chegou ao receptor)", offered)
     check("cenário 2: receptor concluiu (done)", bool(finished) and finished.get("state") == "done", json.dumps(finished)[:200] if finished else "sem fim")
-    p.wait(timeout=20)
+    if p.poll() is None:
+        p.kill()
     return effect, None
 
 

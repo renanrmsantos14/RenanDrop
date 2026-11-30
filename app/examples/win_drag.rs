@@ -20,6 +20,7 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::time::Duration;
     use windows::core::{implement, BOOL, HRESULT, PCWSTR};
+    use windows::Win32::Foundation::POINT;
     use windows::Win32::Foundation::{
         DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK,
     };
@@ -38,7 +39,9 @@ mod imp {
     };
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{SHCreateDataObject, SHParseDisplayName};
-    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetCursorPos, GetSystemMetrics, WindowFromPoint, SM_CXSCREEN, SM_CYSCREEN,
+    };
 
     /// Origem do arraste: solta quando o botão esquerdo sobe, cancela com Esc.
     #[implement(IDropSource)]
@@ -46,6 +49,9 @@ mod imp {
 
     impl IDropSource_Impl for Source_Impl {
         fn QueryContinueDrag(&self, esc: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+            if keys.0 & MK_LBUTTON.0 == 0 {
+                println!("QUERY botao solto (esc={})", esc.as_bool());
+            }
             if esc.as_bool() {
                 DRAGDROP_S_CANCEL
             } else if keys.0 & MK_LBUTTON.0 == 0 {
@@ -102,7 +108,20 @@ mod imp {
     }
 
     fn stage(name: &str) {
-        println!("STAGE {name}");
+        // SAFETY: consultas ao sistema com estruturas locais.
+        let janela = unsafe {
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let mut cls = [0u16; 64];
+            let n = GetClassNameW(WindowFromPoint(pt), &mut cls) as usize;
+            format!(
+                "cursor=({},{}) janela={}",
+                pt.x,
+                pt.y,
+                String::from_utf16_lossy(&cls[..n])
+            )
+        };
+        println!("STAGE {name} {janela}");
         // Tempo para o script tirar o print antes do próximo movimento.
         std::thread::sleep(Duration::from_millis(2500));
     }
@@ -155,10 +174,11 @@ mod imp {
             .expect("SHCreateDataObject");
             let source: IDropSource = Source.into();
 
-            // Quem não terminar em 90 s trava o teste: sai com erro.
-            std::thread::spawn(|| {
-                std::thread::sleep(Duration::from_secs(90));
+            // Quem não terminar em 40 s trava o teste: sai com erro.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(40));
                 eprintln!("tempo esgotado");
+                mouse(MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE, w / 2, h / 2);
                 std::process::exit(3);
             });
 
