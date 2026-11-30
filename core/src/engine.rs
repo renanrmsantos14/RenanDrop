@@ -12,7 +12,7 @@ use crate::tailnet::{self, route_of, Remote};
 use crate::transfer::*;
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
@@ -213,7 +213,7 @@ struct Inner {
     conns: AtomicUsize,
     stop: AtomicBool,
     rate: RateLimit,
-    pulling: Mutex<std::collections::HashSet<String>>,
+    pulling: Mutex<HashSet<String>>,
     seq: AtomicUsize,
 }
 
@@ -603,9 +603,8 @@ impl Engine {
 
     pub fn share_dir(&self, path: &std::path::Path) -> Result<SharedDir> {
         let d = browse::new_shared(path, &self.settings().shared_dirs, &self.deny())?;
-        let out = d.clone();
-        self.update_settings(|s| s.shared_dirs.push(d))?;
-        Ok(out)
+        self.update_settings(|s| s.shared_dirs.push(d.clone()))?;
+        Ok(d)
     }
 
     /// Revoga uma pasta: vale a partir do próximo pedido de qualquer aparelho.
@@ -806,6 +805,19 @@ impl Engine {
         }
     }
 
+    /// Espelha as fases do envio (conectando, aguardando, enviando) no estado do job.
+    fn stage_cb(&self, job: &Arc<Job>) -> Box<dyn Fn(Stage) + Send + Sync> {
+        let (eng, job) = (self.clone(), job.clone());
+        Box::new(move |stg| {
+            let s = match stg {
+                Stage::Connecting => "connecting",
+                Stage::WaitingAccept => "waiting",
+                Stage::Sending => "sending",
+            };
+            eng.set_state(&job, s, None);
+        })
+    }
+
     fn set_state(&self, job: &Job, state: &'static str, err: Option<String>) {
         {
             let mut s = job.st.lock().unwrap();
@@ -851,8 +863,6 @@ impl Engine {
             }
             *job.prog.lock().unwrap() = prog.clone();
             let addrs = self.addrs_for(&job.peer_id);
-            let eng = self.clone();
-            let jb = job.clone();
             let settings = st.settings();
             let params = SendParams {
                 me: st.identity.clone(),
@@ -861,14 +871,7 @@ impl Engine {
                 from_name: settings.device_name,
                 lanes: settings.lanes,
                 prog,
-                on_stage: Box::new(move |stg| {
-                    let s = match stg {
-                        Stage::Connecting => "connecting",
-                        Stage::WaitingAccept => "waiting",
-                        Stage::Sending => "sending",
-                    };
-                    eng.set_state(&jb, s, None);
-                }),
+                on_stage: self.stage_cb(job),
             };
             let res = if addrs.is_empty() {
                 Err(SendError::Io("aparelho fora da rede".into()))
@@ -1324,8 +1327,6 @@ impl Engine {
             &id_of(&peer_pub),
             items.iter().map(|(i, _)| i),
         );
-        let eng = self.clone();
-        let jb = job.clone();
         let params = SendParams {
             me: st.identity.clone(),
             peer_pub,
@@ -1333,14 +1334,7 @@ impl Engine {
             from_name: from_name.to_string(),
             lanes: 1,
             prog: job.prog.lock().unwrap().clone(),
-            on_stage: Box::new(move |stg| {
-                let s = match stg {
-                    Stage::Connecting => "connecting",
-                    Stage::WaitingAccept => "waiting",
-                    Stage::Sending => "sending",
-                };
-                eng.set_state(&jb, s, None);
-            }),
+            on_stage: self.stage_cb(&job),
         };
         match send_on(&params, r, w, ctl, &items, &tid) {
             Ok(()) => self.finish_job(&job, "done", None),

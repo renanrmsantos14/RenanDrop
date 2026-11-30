@@ -12,8 +12,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -833,12 +831,6 @@ class MainActivity : Activity(), RowActions {
     }
 
     private fun label(s: String): TextView = ui.text(s, 13f, ui.p.muted, true)
-
-    private fun watcher(f: () -> Unit) = object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-        override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
-        override fun afterTextChanged(s: Editable?) = f()
-    }
 
     companion object {
         const val EXTRA_TAB = "tab"

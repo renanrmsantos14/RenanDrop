@@ -455,11 +455,12 @@ class Node private constructor(
 
     // ───────────── Pastas liberadas do PC (este lado só pede) ─────────────
 
+    private fun reachable(peerId: String): List<InetSocketAddress> =
+        book[peerId].orEmpty().ifEmpty { throw IOException("aparelho fora da rede") }
+
     private fun <T> ask(peerId: String, req: Msg, f: (Msg) -> T?): T {
         val p = peer(peerId) ?: throw IOException("aparelho não pareado")
-        val addrs = book[peerId].orEmpty()
-        if (addrs.isEmpty()) throw IOException("aparelho fora da rede")
-        val (ch, resp) = browseRequest(identity, p.publicKey, addrs, req, Progress(0))
+        val (ch, resp) = browseRequest(identity, p.publicKey, reachable(peerId), req, Progress(0))
         ch.close()
         return f(resp) ?: throw ProtocolException("resposta inesperada do PC")
     }
@@ -485,9 +486,7 @@ class Node private constructor(
         var t: RecvTransfer? = null
         var ch: Channel? = null
         try {
-            val addrs = book[peer.id].orEmpty()
-            if (addrs.isEmpty()) throw IOException("aparelho fora da rede")
-            val (c, resp) = browseRequest(identity, peer.publicKey, addrs, Msg.Pull(root, path), job.prog)
+            val (c, resp) = browseRequest(identity, peer.publicKey, reachable(peer.id), Msg.Pull(root, path), job.prog)
             ch = c
             val offer = checkPullOffer(resp)
             val rt = RecvTransfer.prepare(config.recvDir, peer.id, offer.tid, offer.items)
@@ -502,18 +501,7 @@ class Node private constructor(
             c.send(Msg.Accept(rt.have()))
             setState(job, TransferState.RECEIVING)
             c.socket.soTimeout = 2000
-            when (rt.laneLoop(c)) {
-                LaneEnd.COMPLETE -> setState(job, TransferState.DONE, null)
-                LaneEnd.PEER_CANCELLED -> {
-                    rt.cleanup()
-                    setState(job, TransferState.CANCELLED, "cancelado pelo PC")
-                }
-                LaneEnd.LOCAL_CANCELLED -> {
-                    rt.cleanup()
-                    setState(job, TransferState.CANCELLED, null)
-                }
-                LaneEnd.SUPERSEDED -> {}
-            }
+            finishRecv(job, rt, rt.laneLoop(c), "cancelado pelo PC")
         } catch (e: Exception) {
             if (job.cancelRequested) {
                 t?.cleanup()
@@ -706,11 +694,15 @@ class Node private constructor(
             throw e
         }
         unregisterRecv(tid, t)
+        finishRecv(job, t, end, "cancelado pelo remetente")
+    }
+
+    private fun finishRecv(job: Job, t: RecvTransfer, end: LaneEnd, peerCancelled: String) {
         when (end) {
             LaneEnd.COMPLETE -> setState(job, TransferState.DONE, null)
             LaneEnd.PEER_CANCELLED -> {
                 t.cleanup()
-                setState(job, TransferState.CANCELLED, "cancelado pelo remetente")
+                setState(job, TransferState.CANCELLED, peerCancelled)
             }
             LaneEnd.LOCAL_CANCELLED -> {
                 t.cleanup()

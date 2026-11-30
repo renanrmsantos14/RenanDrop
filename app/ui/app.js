@@ -250,14 +250,15 @@ function peerCard(p) {
 function peerMenu(p) {
   const items = [h("button", { role: "menuitem", text: "Renomear…", onclick: () => renameDialog(p) })];
   if (p.paired) {
-    const mark = (v) => (p.auto_accept === v ? "✓ " : "   ");
+    const check = (on) => (on ? "✓ " : "   ");
+    const mark = (v) => check(p.auto_accept === v);
     items.push(
       h("hr"),
       h("button", { role: "menuitem", text: mark(null) + "Seguir a configuração geral", onclick: () => setAuto(p, null) }),
       h("button", { role: "menuitem", text: mark(true) + "Aceitar envios sem perguntar", onclick: () => setAuto(p, true) }),
       h("button", { role: "menuitem", text: mark(false) + "Sempre perguntar", onclick: () => setAuto(p, false) }),
       h("hr"),
-      h("button", { role: "menuitemcheckbox", "aria-checked": String(p.can_browse), text: (p.can_browse ? "✓ " : "   ") + "Pode navegar nas pastas liberadas", onclick: () => browseToggle(p) }),
+      h("button", { role: "menuitemcheckbox", "aria-checked": String(p.can_browse), text: check(p.can_browse) + "Pode navegar nas pastas liberadas", onclick: () => browseToggle(p) }),
       h("hr"),
       h("button", { class: "danger", role: "menuitem", text: "Revogar pareamento…", onclick: () => revokeDialog(p) }));
   }
@@ -274,7 +275,10 @@ function browseToggle(p) {
   };
   if (p.can_browse) return set(false);
   const n = S.snap.settings.shared_dirs.length;
-  const what = n ? `${n === 1 ? "da pasta liberada" : "das " + n + " pastas liberadas"} em Configurações` : "das pastas que você liberar em Configurações (nenhuma por enquanto)";
+  const what =
+    n === 0 ? "das pastas que você liberar em Configurações (nenhuma por enquanto)"
+    : n === 1 ? "da pasta liberada em Configurações"
+    : `das ${n} pastas liberadas em Configurações`;
   openModal("browse",
     modal(`Deixar ${p.name} navegar?`, h("p", { text: `Esse aparelho vai poder ver e baixar arquivos ${what}. Só leitura: nada é apagado nem alterado. Dá para desligar a qualquer momento.` }),
       [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("browse") }), h("button", { class: "btn primary", text: "Permitir", onclick: () => { closeModal("browse"); set(true); } })]),
@@ -516,7 +520,7 @@ async function shareFolder() {
 }
 function sharedBlock() {
   const dirs = S.snap.settings.shared_dirs || [];
-  const who = S.snap.peers.filter((p) => p.paired && p.can_browse).map((p) => p.name);
+  const who = S.snap.peers.filter((p) => p.can_browse).map((p) => p.name);
   return h("div", { class: "field", id: "shared" }, h("span", { class: "label", text: "Pastas liberadas" }),
     h("p", { class: "hint", text: "Aparelhos com permissão veem e baixam arquivos destas pastas, só leitura. Nada é liberado por padrão." }),
     dirs.length

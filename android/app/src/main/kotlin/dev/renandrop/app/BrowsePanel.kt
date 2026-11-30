@@ -38,51 +38,34 @@ class BrowsePanel(ctx: Context, private val ui: Ui, private val engine: Engine, 
         bar.addView(up)
         bar.addView(ui.button("Fechar", Ui.Kind.SECONDARY) { close() }, ui.lp(w = -2).apply { marginStart = ui.dp(8) })
         box.addView(bar, ui.lp(top = 12))
-        search.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable?) = render()
-        })
+        search.addTextChangedListener(watcher { render() })
         loadRoots()
     }
 
-    private fun begin(): Int {
+    /** Troca de nível: limpa a tela, pede ao PC e aplica só a resposta do pedido mais recente. */
+    private fun <T> load(r: RemoteRoot?, p: String, ask: ((Result<T>) -> Unit) -> Unit, ok: (T) -> Unit) {
+        root = r
+        path = p
         loading = true
         error = null
         roots = emptyList()
         entries = emptyList()
         truncated = false
-        search.setText("")
-        render()
-        return ++seq
-    }
-
-    private fun loadRoots() {
-        root = null
-        path = ""
-        val s = begin()
-        engine.remoteRoots(peer.id) { r ->
-            if (s != seq) return@remoteRoots
+        val s = ++seq
+        if (search.text.isEmpty()) render() else search.setText("") // o watcher já renderiza
+        ask { res ->
+            if (s != seq) return@ask
             loading = false
-            r.onSuccess { roots = it }.onFailure { fail(it) }
+            res.onSuccess(ok).onFailure { error = RemotePath.error(it) }
             render()
         }
     }
 
-    private fun open(r: RemoteRoot, p: String) {
-        root = r
-        path = p
-        val s = begin()
-        engine.remoteList(peer.id, r.id, p) { res ->
-            if (s != seq) return@remoteList
-            loading = false
-            res.onSuccess { entries = it.entries; truncated = it.truncated }.onFailure { fail(it) }
-            render()
-        }
-    }
+    private fun loadRoots() = load(null, "", { cb -> engine.remoteRoots(peer.id, cb) }) { roots = it }
 
-    private fun fail(e: Throwable) {
-        error = RemotePath.error(e)
+    private fun open(r: RemoteRoot, p: String) = load(r, p, { cb -> engine.remoteList(peer.id, r.id, p, cb) }) {
+        entries = it.entries
+        truncated = it.truncated
     }
 
     private fun goUp() {
