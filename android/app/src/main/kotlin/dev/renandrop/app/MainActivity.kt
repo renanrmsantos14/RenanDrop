@@ -456,6 +456,7 @@ class MainActivity : Activity(), RowActions {
         fun item(label: String, kind: Ui.Kind = Ui.Kind.SECONDARY, run: () -> Unit) =
             box.addView(ui.button(label, kind) { close(); run() }, ui.lp(top = 8))
         item("Enviar arquivos") { pickFiles(p.id) }
+        item("Pastas do PC") { openBrowse(p) }
         item("Renomear") { openRename(p) }
         var auto = p.autoAccept
         val autoBtn = ui.button(autoLabel(auto), Ui.Kind.SECONDARY) {}
@@ -474,6 +475,15 @@ class MainActivity : Activity(), RowActions {
             ) { engine.unpair(p.id) }
         }
         box.addView(ui.button("Fechar", Ui.Kind.GHOST) { close() }, ui.lp(top = 8))
+        layer = overlay.modal(box) { close() }
+    }
+
+    /** Navega nas pastas que o PC liberou para este aparelho e baixa arquivos (só leitura). */
+    private fun openBrowse(p: PeerRow) {
+        var layer: Overlay.Layer? = null
+        val close = { layer?.let { overlay.close(it) }; Unit }
+        val box = modalBox("Pastas de ${p.name}")
+        BrowsePanel(this, ui, engine, p, box, close)
         layer = overlay.modal(box) { close() }
     }
 

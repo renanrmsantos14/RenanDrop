@@ -453,6 +453,80 @@ class Node private constructor(
         return id
     }
 
+    // ───────────── Pastas liberadas do PC (este lado só pede) ─────────────
+
+    private fun <T> ask(peerId: String, req: Msg, f: (Msg) -> T?): T {
+        val p = peer(peerId) ?: throw IOException("aparelho não pareado")
+        val addrs = book[peerId].orEmpty()
+        if (addrs.isEmpty()) throw IOException("aparelho fora da rede")
+        val (ch, resp) = browseRequest(identity, p.publicKey, addrs, req, Progress(0))
+        ch.close()
+        return f(resp) ?: throw ProtocolException("resposta inesperada do PC")
+    }
+
+    /** Pastas que o PC liberou para este aparelho. Bloqueia: chame fora da thread principal. */
+    fun remoteRoots(peerId: String): List<RemoteRoot> = ask(peerId, Msg.Roots) { (it as? Msg.RootsList)?.roots }
+
+    /** Conteúdo de uma pasta liberada; `path` relativo com `/` (`""` = a própria pasta). Bloqueia. */
+    fun remoteList(peerId: String, root: String, path: String): RemoteListing =
+        ask(peerId, Msg.ListDir(root, path)) { (it as? Msg.Listing)?.let { l -> RemoteListing(l.entries, l.truncated) } }
+
+    /** Baixa um arquivo de uma pasta liberada para a pasta de recebidos; aparece em [transfers] como recebimento. */
+    fun pull(peerId: String, root: String, path: String, size: Long): String {
+        val peer = peer(peerId) ?: throw IllegalArgumentException("aparelho não pareado")
+        val job = Job("d${seq.getAndIncrement()}", Direction.RECV, peerId, peer.name, size, path.substringAfterLast('/'), 1, TransferState.CONNECTING)
+        synchronized(jobs) { jobs.add(job) }
+        emit(NodeEvent.Transfer(job.info()))
+        spawn("rd-pull") { runPull(job, peer, root, path) }
+        return job.id
+    }
+
+    private fun runPull(job: Job, peer: PairedPeer, root: String, path: String) {
+        var t: RecvTransfer? = null
+        var ch: Channel? = null
+        try {
+            val addrs = book[peer.id].orEmpty()
+            if (addrs.isEmpty()) throw IOException("aparelho fora da rede")
+            val (c, resp) = browseRequest(identity, peer.publicKey, addrs, Msg.Pull(root, path), job.prog)
+            ch = c
+            val offer = checkPullOffer(resp)
+            val rt = RecvTransfer.prepare(config.recvDir, peer.id, offer.tid, offer.items)
+            t = rt
+            rt.prog.register(c.socket)
+            job.prog = rt.prog
+            if (job.cancelRequested) rt.prog.cancel()
+            job.route = c.socket.inetAddress?.let { Route.of(it) }
+            val tops = rt.topPaths(config.recvDir).map { it.path }
+            job.path = tops.firstOrNull()
+            job.paths = tops
+            c.send(Msg.Accept(rt.have()))
+            setState(job, TransferState.RECEIVING)
+            c.socket.soTimeout = 2000
+            when (rt.laneLoop(c)) {
+                LaneEnd.COMPLETE -> setState(job, TransferState.DONE, null)
+                LaneEnd.PEER_CANCELLED -> {
+                    rt.cleanup()
+                    setState(job, TransferState.CANCELLED, "cancelado pelo PC")
+                }
+                LaneEnd.LOCAL_CANCELLED -> {
+                    rt.cleanup()
+                    setState(job, TransferState.CANCELLED, null)
+                }
+                LaneEnd.SUPERSEDED -> {}
+            }
+        } catch (e: Exception) {
+            if (job.cancelRequested) {
+                t?.cleanup()
+                setState(job, TransferState.CANCELLED, null)
+            } else {
+                t?.save() // baixar de novo o mesmo arquivo retoma de onde parou
+                setState(job, TransferState.FAILED, e.message ?: e.javaClass.simpleName)
+            }
+        } finally {
+            ch?.close()
+        }
+    }
+
     fun transfers(): List<TransferInfo> = synchronized(jobs) { jobs.map { it.info() } }
 
     /** Tira da lista as transferências terminadas. */

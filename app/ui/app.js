@@ -257,10 +257,28 @@ function peerMenu(p) {
       h("button", { role: "menuitem", text: mark(true) + "Aceitar envios sem perguntar", onclick: () => setAuto(p, true) }),
       h("button", { role: "menuitem", text: mark(false) + "Sempre perguntar", onclick: () => setAuto(p, false) }),
       h("hr"),
+      h("button", { role: "menuitemcheckbox", "aria-checked": String(p.can_browse), text: (p.can_browse ? "✓ " : "   ") + "Pode navegar nas pastas liberadas", onclick: () => browseToggle(p) }),
+      h("hr"),
       h("button", { class: "danger", role: "menuitem", text: "Revogar pareamento…", onclick: () => revokeDialog(p) }));
   }
   if (p.manual) items.push(h("button", { role: "menuitem", text: "Remover da lista", onclick: async () => { S.menu = null; await call("forget_remote", { id: p.id }); refreshPeers(); } }));
   return items;
+}
+/** Ligar pede confirmação (dá acesso de leitura); desligar é imediato. */
+function browseToggle(p) {
+  S.menu = null; renderPeers();
+  const set = async (value) => {
+    if ((await call("set_peer_browse", { id: p.id, value })) === undefined) return;
+    toast(value ? `${p.name} pode navegar nas pastas liberadas` : `${p.name} não navega mais nas pastas`);
+    refreshPeers();
+  };
+  if (p.can_browse) return set(false);
+  const n = S.snap.settings.shared_dirs.length;
+  const what = n ? `${n === 1 ? "da pasta liberada" : "das " + n + " pastas liberadas"} em Configurações` : "das pastas que você liberar em Configurações (nenhuma por enquanto)";
+  openModal("browse",
+    modal(`Deixar ${p.name} navegar?`, h("p", { text: `Esse aparelho vai poder ver e baixar arquivos ${what}. Só leitura: nada é apagado nem alterado. Dá para desligar a qualquer momento.` }),
+      [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("browse") }), h("button", { class: "btn primary", text: "Permitir", onclick: () => { closeModal("browse"); set(true); } })]),
+    () => closeModal("browse"));
 }
 async function setAuto(p, value) {
   S.menu = null;
@@ -485,6 +503,30 @@ function updateBlock() {
       u.state === "available" ? h("button", { class: "btn primary", id: "upd-install", text: "Instalar e reiniciar", onclick: installNow }) : null),
     h("p", { class: "hint", text: "Só instala o que estiver assinado pelo autor do RenanDrop." }));
 }
+/** Pastas liberadas valem na hora (como as atualizações), fora do rascunho do Salvar. */
+async function changeShared(cmd, args) {
+  const dirs = await call(cmd, args);
+  if (!dirs) return;
+  S.snap.settings.shared_dirs = dirs;
+  if (S.drawer) { S.drawer.draft.shared_dirs = dirs; drawDrawer(); }
+}
+async function shareFolder() {
+  const path = await call("pick_recv_dir");
+  if (path) changeShared("share_dir", { path });
+}
+function sharedBlock() {
+  const dirs = S.snap.settings.shared_dirs || [];
+  const who = S.snap.peers.filter((p) => p.paired && p.can_browse).map((p) => p.name);
+  return h("div", { class: "field", id: "shared" }, h("span", { class: "label", text: "Pastas liberadas" }),
+    h("p", { class: "hint", text: "Aparelhos com permissão veem e baixam arquivos destas pastas, só leitura. Nada é liberado por padrão." }),
+    dirs.length
+      ? h("ul", { class: "shared-list" }, dirs.map((d) => h("li", {},
+          h("div", { class: "shared-info" }, h("span", { class: "shared-name", text: d.name }), h("span", { class: "hint shared-path", text: d.path, title: d.path })),
+          h("button", { class: "btn", text: "Revogar", "aria-label": `Revogar ${d.name}`, onclick: () => changeShared("unshare_dir", { id: d.id }) }))))
+      : h("p", { class: "hint", text: "Nenhuma pasta liberada." }),
+    h("div", { class: "upd-actions" }, h("button", { class: "btn", id: "share-add", text: "Liberar pasta…", onclick: shareFolder })),
+    h("p", { class: "hint", text: who.length ? `Com permissão: ${who.join(", ")}.` : "Nenhum aparelho tem permissão. Ligue em ⋯ > “Pode navegar nas pastas liberadas”." }));
+}
 function requestCloseSettings() {
   if (!S.drawer || S.drawer.saving || installing()) return;
   if (!dirty()) return closeSettings();
@@ -550,6 +592,7 @@ function drawDrawer() {
       h("div", { class: "field" }, h("label", { id: "lanes-label", for: "f-lanes", text: `Conexões paralelas por envio: ${d.draft.lanes}` }),
         h("input", { id: "f-lanes", type: "range", min: "1", max: "8", value: String(d.draft.lanes), disabled: d.saving, oninput: (e) => { typing("lanes")(e); $("lanes-label").textContent = `Conexões paralelas por envio: ${d.draft.lanes}`; } }),
         h("p", { class: "hint", text: "Mais conexões aproveitam melhor a rede; 4 serve para a maioria." })),
+      sharedBlock(),
       updateBlock(),
       h("div", { class: "field" }, h("span", { class: "label", text: "Sair" }),
         h("button", { class: "btn danger", text: "Encerrar o RenanDrop", onclick: () => call("quit") }),

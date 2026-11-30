@@ -166,6 +166,24 @@ fn set_peer_auto_accept(st: St, id: String, value: Option<bool>) -> Res<()> {
 }
 
 #[tauri::command]
+fn set_peer_browse(st: St, id: String, value: bool) -> Res<()> {
+    st.engine.set_peer_browse(&id, value).map_err(err)
+}
+
+/// Pastas liberadas: devolvem a lista atualizada para a gaveta de configurações.
+#[tauri::command]
+fn share_dir(st: St, path: String) -> Res<Vec<renandrop_core::browse::SharedDir>> {
+    st.engine.share_dir(&PathBuf::from(path)).map_err(err)?;
+    Ok(st.engine.settings().shared_dirs)
+}
+
+#[tauri::command]
+fn unshare_dir(st: St, id: String) -> Res<Vec<renandrop_core::browse::SharedDir>> {
+    st.engine.unshare_dir(&id).map_err(err)?;
+    Ok(st.engine.settings().shared_dirs)
+}
+
+#[tauri::command]
 fn unpair(st: St, id: String) -> Res<()> {
     st.engine.unpair(&id).map_err(err)
 }
@@ -665,6 +683,9 @@ fn main() {
             forget_remote,
             rename_peer,
             set_peer_auto_accept,
+            set_peer_browse,
+            share_dir,
+            unshare_dir,
             unpair,
             confirm_pair,
             respond_offer,

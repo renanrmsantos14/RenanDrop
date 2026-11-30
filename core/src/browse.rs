@@ -52,7 +52,8 @@ pub struct Entry {
 
 /// Valida a pasta escolhida pelo dono e cria a entrada da lista branca (id aleatório).
 pub fn new_shared(path: &Path, existing: &[SharedDir], deny: &[PathBuf]) -> Result<SharedDir> {
-    let canon = fs::canonicalize(path).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let canon = fs::canonicalize(path)
+        .map_err(|_| anyhow!("não encontrei a pasta {}", path.display()))?;
     if !canon.is_dir() {
         bail!("escolha uma pasta");
     }

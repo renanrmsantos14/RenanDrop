@@ -99,6 +99,13 @@ internal sealed interface Msg {
     data object Complete : Msg
     data class Fail(val reason: String) : Msg
     data object Cancel : Msg
+
+    // Pastas liberadas do PC: este lado só pede (o servidor não é implementado no Android).
+    data object Roots : Msg
+    data class RootsList(val roots: List<RemoteRoot>) : Msg
+    data class ListDir(val root: String, val path: String) : Msg
+    data class Listing(val entries: List<RemoteEntry>, val truncated: Boolean) : Msg
+    data class Pull(val root: String, val path: String) : Msg
 }
 
 internal fun Msg.encode(): ByteArray {
@@ -119,6 +126,15 @@ internal fun Msg.encode(): ByteArray {
         Msg.Complete -> linkedMapOf("t" to "complete")
         is Msg.Fail -> linkedMapOf("t" to "fail", "reason" to reason)
         Msg.Cancel -> linkedMapOf("t" to "cancel")
+        Msg.Roots -> linkedMapOf("t" to "roots")
+        is Msg.RootsList -> linkedMapOf("t" to "roots_list", "roots" to roots.map { linkedMapOf("id" to it.id, "name" to it.name) })
+        is Msg.ListDir -> linkedMapOf("t" to "list", "root" to root, "path" to path)
+        is Msg.Listing -> linkedMapOf(
+            "t" to "listing",
+            "entries" to entries.map { linkedMapOf("name" to it.name, "dir" to it.dir, "size" to it.size, "mtime" to it.mtime) },
+            "truncated" to truncated,
+        )
+        is Msg.Pull -> linkedMapOf("t" to "pull", "root" to root, "path" to path)
     }
     return Json.write(m)
 }
@@ -152,6 +168,17 @@ internal fun decodeMsg(b: ByteArray, off: Int, len: Int): Msg {
         "complete" -> Msg.Complete
         "fail" -> Msg.Fail(o.str("reason"))
         "cancel" -> Msg.Cancel
+        "roots" -> Msg.Roots
+        "roots_list" -> Msg.RootsList(o.list("roots").map { val r = it.obj(); RemoteRoot(r.str("id"), r.str("name")) })
+        "list" -> Msg.ListDir(o.str("root"), o.str("path"))
+        "listing" -> Msg.Listing(
+            o.list("entries").map {
+                val e = it.obj()
+                RemoteEntry(e.str("name"), e.boolOr("dir", false), e.longOr("size", 0), e.longOr("mtime", 0))
+            },
+            o.boolOr("truncated", false),
+        )
+        "pull" -> Msg.Pull(o.str("root"), o.str("path"))
         else -> throw ProtocolException("mensagem desconhecida: $t")
     }
 }
