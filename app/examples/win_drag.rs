@@ -19,12 +19,13 @@ fn main() {
 mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::time::Duration;
-    use windows::core::{implement, BOOL, HRESULT, PCWSTR};
-    use windows::Win32::Foundation::POINT;
+    use windows::core::{implement, w, BOOL, HRESULT, PCWSTR};
     use windows::Win32::Foundation::{
         DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK,
     };
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Ole::{
         DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY,
         DROPEFFECT_NONE,
@@ -40,7 +41,9 @@ mod imp {
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{SHCreateDataObject, SHParseDisplayName};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetCursorPos, GetSystemMetrics, WindowFromPoint, SM_CXSCREEN, SM_CYSCREEN,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetCursorPos,
+        GetSystemMetrics, PeekMessageW, RegisterClassW, WindowFromPoint, MSG, PM_REMOVE,
+        SM_CXSCREEN, SM_CYSCREEN, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
     };
 
     /// Origem do arraste: solta quando o botão esquerdo sobe, cancela com Esc.
@@ -104,6 +107,26 @@ mod imp {
                 from.1 + (to.1 - from.1) * i / steps,
             );
             std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        // SAFETY: repassa a mensagem recebida tal como veio.
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+
+    /// Atende a fila de mensagens desta thread por `ms` milissegundos.
+    fn pump(ms: u64) {
+        let fim = std::time::Instant::now() + Duration::from_millis(ms);
+        let mut msg = MSG::default();
+        while std::time::Instant::now() < fim {
+            // SAFETY: fila desta thread, mensagem local.
+            unsafe {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -182,15 +205,42 @@ mod imp {
                 std::process::exit(3);
             });
 
-            // Botão apertado no meio da tela, antes do DoDragDrop; o resto do caminho vai em outra thread.
+            // O clique que inicia o arraste precisa cair numa janela deste processo (como o Explorer
+            // faz): em qualquer outra, ela captura o mouse e o DoDragDrop nunca assume o laço.
             let start = (w / 2, h / 2);
+            let inst = GetModuleHandleW(None).expect("GetModuleHandleW");
+            let class = w!("WinDragOrigem");
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: inst.into(),
+                lpszClassName: class,
+                ..Default::default()
+            });
+            let _origem = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                class,
+                w!("origem do arraste"),
+                WS_POPUP | WS_VISIBLE,
+                start.0 - 60,
+                start.1 - 60,
+                120,
+                120,
+                None,
+                None,
+                Some(inst.into()),
+                None,
+            )
+            .expect("CreateWindowExW");
+            pump(400);
             move_to(start.0, start.1);
-            std::thread::sleep(Duration::from_millis(300));
+            pump(300);
+            // Botão apertado antes do DoDragDrop; o resto do caminho vai em outra thread.
             mouse(
                 MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE,
                 start.0,
                 start.1,
             );
+            pump(300);
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(700));
                 glide(start, (w - 60, h / 2), 40);
