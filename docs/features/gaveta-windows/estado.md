@@ -1,13 +1,13 @@
 # Gaveta da borda no Windows
 
 - Nível: 2 (plataforma nova, Win32/OLE, teste em outra máquina)
-- Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 1 (gaveta Windows) · sozinho
+- Etapa: 7 de 7 Entregar
+- Próximo passo: QA no Windows real e merge do PR · com você
 - Branch e PR: feat/gaveta-windows · ainda não
 - Protótipo: sem protótipo (mesmo visual da gaveta GTK do Linux)
 - Go: 30/11/2026 10:17 por Renan (card)
 - PROD: ainda não
-- Atualizado: 30/11/2026 10:17
+- Atualizado: 30/11/2026 11:50
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -23,7 +23,7 @@
 |---|---|---|---|---|---|---|
 | 1 | Lógica compartilhada (`edge/common.rs`) + gaveta Windows (`edge/win.rs`): gancho, janela, `IDropTarget`, desenho, estados | — | 1–4 e 6 | `cargo check --target x86_64-pc-windows-msvc`, clippy; CI Linux verde (cenário 5) | Opus | passou (check cruzado: clippy Windows e Linux, fmt, 13 testes; não rodou em Windows real) |
 | 2 | Teste ponta a ponta no runner Windows: ajudante que faz `DoDragDrop` real de um arquivo com `SendInput`, receptor CLI pareado, prints e SHA-256 | 1 | 1–4, 6 | job `windows-e2e` verde, prints como artefato | Sonnet | feito: run verde https://github.com/renanrmsantos14/RenanDrop/actions/runs/46440775057 (arraste OLE real no runner `windows-latest`, 1024x768; faixa, gaveta, "Confirme no Celular do Renan", progresso, "Entregue ✓"; 200 MB com SHA-256 igual; soltar fora = DROPEFFECT_NONE e nada recebido; parado: Working Set 30,9 MB, Private 5,6 MB; prints em `prints/`) |
-| 3 | Doc (`docs/borda-da-tela.md`, seções Windows, 7, 9, 10) e prints no PR | 2 | — | revisão | Sonnet | pendente |
+| 3 | Doc (`docs/borda-da-tela.md`, seções Windows, 7, 9, 10) e prints no PR | 2 | — | revisão | Sonnet | passou |
 
 ## Ações críticas (só nível 3)
 | # | Ação | Alvo real (ambiente, tabela, registros) | Simulação | Backup conferido | Plano de volta | Executada em |
@@ -31,7 +31,11 @@
 
 ## Pendências e fora de escopo
 - Arquivo virtual (Outlook), macOS, Wayland, configuração de lado/monitor.
-- Prova em Windows real (notebook) fica com o Renan.
+- Prova em Windows real (notebook) fica com o Renan: escala 125–150%, dois monitores, Explorer real, release.
+- Cenário 4 (arraste de janela/texto) não automatizado; gaveta pode cobrir a barra de tarefas.
 
 ## Retro
--
+- `cargo check` cruzado para Windows funcionou com um `llvm-rc` falso no PATH (o `tauri-winres` exige): evitou esperar o CI a cada ajuste.
+- O runner `windows-latest` tem desktop interativo: `DoDragDrop` real + `SendInput` provou o fluxo sem o notebook.
+- Retrabalho: o e2e esperava log de `Drop` no cenário "fora", mas o OLE nem chama `Drop` quando `DragOver` devolve NONE.
+- Teste intermitente `relancar_filtra_os_argumentos` ("Text file busy") apareceu uma vez no CI, fora do código tocado.
