@@ -1,0 +1,57 @@
+name: APK
+
+# APK debug (não assinado) do app Android, como artefato. Sem segredos: o APK assinado é do release.yml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "android/**"
+      - "core/**"
+      - "scripts/bump-version.py"
+      - ".github/workflows/apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  apk-debug:
+    name: APK debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # JDK 17: o que o projeto usa (sourceCompatibility 17, AGP 8.7.3, Gradle 8.9 do wrapper).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: wrapper
+      # O runner já traz o Android SDK (ANDROID_HOME). Aceita as licenças e baixa só o que faltar
+      # (compileSdk 35 e build-tools) via sdkmanager. O projeto é Kotlin nativo: não usa NDK.
+      - name: Android SDK (licenças e plataforma)
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          mgr="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$mgr" --licenses >/dev/null || true
+          "$mgr" "platforms;android-35" "build-tools;35.0.0" | tail -n 3
+      - name: assembleDebug
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Versão do APK
+        id: v
+        run: echo "versao=$(sed -n 's/^version=//p' android/version.properties)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RenanDrop-debug-${{ steps.v.outputs.versao }}-${{ github.sha }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
