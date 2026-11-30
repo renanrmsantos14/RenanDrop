@@ -1,0 +1,62 @@
+/* Gaveta da borda: janela da altura do monitor; recolhida, quase toda fica fora da tela. */
+body.edge { background: var(--surface); overflow: hidden; user-select: none; }
+body.edge:not(.open) { background: transparent; }
+
+/* Recolhida, só os primeiros 6 px da janela ficam dentro da tela. */
+.strip {
+  position: fixed; top: 0; bottom: 0; left: 0; width: 6px;
+  background: linear-gradient(180deg, var(--accent), var(--accent-2));
+  animation: pulse 1.6s ease-in-out infinite;
+}
+body.open .strip { display: none; }
+@keyframes pulse { 50% { opacity: .55; } }
+
+.panel {
+  position: fixed; inset: 0; display: flex; flex-direction: column;
+  border-left: 1px solid var(--border); background: var(--surface);
+  animation: slide .18s cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes slide { from { transform: translateX(40px); opacity: 0; } }
+
+.panel-head {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
+  padding: 16px 14px 12px;
+}
+.panel-head h1 { font-size: 16px; }
+#what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.targets {
+  list-style: none; margin: 0; padding: 4px 12px 12px; flex: 1;
+  display: flex; flex-direction: column; justify-content: center; gap: 10px; overflow: auto;
+}
+.target {
+  display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 12px;
+  padding: 14px; border-radius: var(--radius); border: 2px dashed var(--border);
+  background: var(--surface-2);
+  transition: transform .12s ease, border-color .12s ease, background-color .12s ease;
+}
+.target .avatar {
+  width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-ink);
+}
+.target .avatar svg { width: 24px; height: 24px; }
+.target .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target > div { min-width: 0; }
+.target .sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target.hover {
+  transform: scale(1.03); border-style: solid; border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.target.hover .sub { color: var(--accent); font-weight: 600; }
+.target.off { opacity: .5; }
+.target.off .avatar { background: var(--border); color: var(--muted); }
+.target.busy { border-style: solid; }
+.target.ok { border-style: solid; border-color: var(--ok); }
+.target.ok .sub { color: var(--ok); font-weight: 600; }
+.target.bad { border-style: solid; border-color: var(--bad); }
+.target.bad .sub { color: var(--bad); }
+
+.target .bar { grid-column: 1 / -1; background: var(--border); }
+
+.empty { text-align: center; padding: 24px 8px; color: var(--muted); }
+.panel-foot { padding: 0 14px 26px; text-align: center; }

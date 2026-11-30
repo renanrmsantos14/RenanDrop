@@ -3130,6 +3130,7 @@ name = "renandrop"
 version = "0.0.3"
 dependencies = [
  "anyhow",
+ "gtk",
  "hex",
  "log",
  "notify-rust",
@@ -3141,6 +3142,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "x11-dl",
 ]
 
 [[package]]

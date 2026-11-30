@@ -2,6 +2,7 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod control;
+mod edge;
 mod integration;
 mod updater;
 
@@ -64,6 +65,7 @@ struct Args {
     hidden: bool,
     relaunch: bool,
     no_integration: bool,
+    no_edge: bool,
     send: Vec<String>,
 }
 
@@ -81,6 +83,7 @@ fn parse_args() -> Args {
             "--hidden" => a.hidden = true,
             "--relaunch" => a.relaunch = true,
             "--no-integration" => a.no_integration = true,
+            "--no-edge" => a.no_edge = true,
             // Tudo depois de --send são caminhos (o Nemo entrega vários de uma vez).
             "--send" => {
                 a.send = it.by_ref().collect();
@@ -580,8 +583,8 @@ fn on_event(app: &AppHandle, ev: Event) {
         }
         _ => {}
     }
-    // Com a janela fechada (estado normal do app) ninguém escuta: não serializa à toa.
-    if app.get_webview_window("main").is_some() {
+    // Com as janelas fechadas (estado normal do app) ninguém escuta: não serializa à toa.
+    if !app.webview_windows().is_empty() {
         let _ = app.emit("rd", &ev);
     }
 }
@@ -642,6 +645,7 @@ fn main() {
     }
 
     let start_paths = args.send;
+    let edge_on = !args.no_edge;
     let hidden = args.hidden && start_paths.is_empty();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -681,6 +685,9 @@ fn main() {
             open_path,
             reveal_path,
             quit,
+            edge::edge_layout,
+            edge::edge_close,
+            edge::edge_state,
         ])
         .setup(move |app| {
             let h = app.handle().clone();
@@ -697,6 +704,9 @@ fn main() {
                 control::serve(l, token, move |m| stage(&h, m.paths));
             }
             spawn_update_checker(h.clone());
+            if edge_on {
+                edge::spawn(&h);
+            }
             if let Err(e) = build_tray(app.handle()) {
                 log::warn!("bandeja indisponível: {e}");
             }

@@ -21,5 +21,9 @@ notify-rust = "4"
 rand_core = { version = "0.6", features = ["getrandom"] }
 hex = "0.4"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2.21"
+gtk = "0.18"
+
 [dev-dependencies]
 tempfile = "3"
