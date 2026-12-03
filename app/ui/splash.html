@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Atualizando o RenanDrop</title>
+<link rel="stylesheet" href="splash.css">
+</head>
+<body>
+<main class="card" id="card" data-mode="installing">
+  <div class="logo" aria-hidden="true">
+    <span class="ripple"></span><span class="ripple r2"></span>
+    <svg viewBox="0 0 100 100">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#2a7bff"/><stop offset="1" stop-color="#6447e8"/>
+        </linearGradient>
+        <clipPath id="c"><rect x="0" y="0" width="100" height="70"/></clipPath>
+      </defs>
+      <rect width="100" height="100" rx="22" fill="url(#g)"/>
+      <g clip-path="url(#c)"><g class="arrow">
+        <path d="M50 19v41M34 45l16 16 16-16" fill="none" stroke="#fff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g></g>
+      <path class="check" d="M33 41l11 11 23-23" fill="none" stroke="#fff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect class="base" x="20" y="68" width="60" height="8.5" rx="4.25" fill="#fff"/>
+    </svg>
+  </div>
+  <h1>RenanDrop</h1>
+  <p class="status" id="status" aria-live="polite">Atualizando…</p>
+  <div class="bar" role="progressbar" aria-label="Atualização"><span></span></div>
+  <p class="ver" id="ver"></p>
+</main>
+<script src="splash.js"></script>
+</body>
+</html>

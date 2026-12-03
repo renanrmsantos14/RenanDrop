@@ -141,7 +141,9 @@ pub fn download_verified(cfg: &Cfg, u: &Update) -> Result<Vec<u8>> {
     Ok(bin)
 }
 
-/// Baixa, confere e troca `target` pelo binário novo.
+/// Baixa, confere e troca `target` pelo binário novo. O app faz os dois passos separados
+/// (`install_update` em main.rs, para o popup mostrar cada fase); aqui fica para os testes.
+#[cfg(test)]
 pub fn install(cfg: &Cfg, u: &Update, target: &Path) -> Result<()> {
     let bin = download_verified(cfg, u)?;
     replace_exe(target, &bin)

@@ -1,0 +1,89 @@
+/* Popup de atualização: cores e marca do app (gradiente do ícone, --accent/--accent-2 do style.css). */
+:root {
+  --bg: #0f121b;
+  --text: #eceff7;
+  --muted: #98a1ba;
+  --a1: #2a7bff;
+  --a2: #7a4dff;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body {
+  background: radial-gradient(120% 90% at 50% 0%, #1c2440 0%, var(--bg) 62%);
+  color: var(--text);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, sans-serif;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+.card {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  padding: 20px 28px;
+  border: 1px solid #2a3042;
+  animation: enter .45s cubic-bezier(.2, .8, .2, 1) both;
+}
+.logo { position: relative; width: 84px; height: 84px; margin-bottom: 10px; }
+.logo svg { position: relative; width: 100%; height: 100%; filter: drop-shadow(0 10px 24px rgba(70, 90, 255, .45)); }
+.ripple {
+  position: absolute; inset: 0; border-radius: 22%;
+  border: 2px solid var(--a1);
+  opacity: 0;
+  animation: ripple 1.6s cubic-bezier(.2, .7, .3, 1) infinite;
+}
+.ripple.r2 { animation-delay: .8s; border-color: var(--a2); }
+
+/* A seta cai na bandeja, a base "recebe" (aperta e volta) e a seta reaparece por cima. */
+.arrow { animation: drop 1.6s cubic-bezier(.55, 0, .25, 1) infinite; }
+.base { transform-origin: 50px 72px; animation: catch 1.6s ease-out infinite; }
+.check { opacity: 0; stroke-dasharray: 60; stroke-dashoffset: 60; }
+
+h1 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+.status { color: var(--muted); min-height: 1.4em; }
+.bar {
+  position: relative; width: 220px; height: 4px; margin-top: 10px;
+  border-radius: 4px; background: rgba(255, 255, 255, .08); overflow: hidden;
+}
+.bar span {
+  position: absolute; top: 0; bottom: 0; width: 38%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--a1), var(--a2));
+  animation: run 1.3s cubic-bezier(.45, 0, .2, 1) infinite;
+}
+.ver { margin-top: 8px; color: #5d6680; font-size: 11px; font-variant-numeric: tabular-nums; }
+
+/* Fim: a nova versão abriu. */
+[data-mode="done"] .arrow, [data-mode="done"] .ripple { animation: none; opacity: 0; }
+[data-mode="done"] .check { opacity: 1; animation: draw .5s .1s cubic-bezier(.3, .7, .3, 1) forwards; }
+[data-mode="done"] .base { animation: none; }
+[data-mode="done"] .bar span { animation: none; left: 0; width: 100%; transition: width .4s; }
+
+@keyframes enter { from { opacity: 0; transform: scale(.96); } }
+@keyframes drop {
+  0%   { transform: translateY(-62px); opacity: 0; }
+  18%  { opacity: 1; }
+  55%  { transform: translateY(0); }
+  70%  { transform: translateY(3px); }
+  82%, 100% { transform: translateY(0); opacity: 1; }
+}
+@keyframes catch {
+  0%, 52% { transform: scaleX(1); }
+  62% { transform: scaleX(1.12) scaleY(.8); }
+  78%, 100% { transform: scaleX(1); }
+}
+@keyframes ripple {
+  0% { transform: scale(.9); opacity: 0; }
+  20% { opacity: .55; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+@keyframes run { from { left: -38%; } to { left: 100%; } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .arrow, .base, .ripple, .card { animation: none; }
+  .bar span { animation-duration: 3s; }
+}
