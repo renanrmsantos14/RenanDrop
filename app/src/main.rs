@@ -4,6 +4,7 @@
 mod control;
 mod edge;
 mod integration;
+mod splash;
 mod updater;
 
 use renandrop_core::engine::Event;
@@ -391,15 +392,23 @@ fn install_update(app: AppHandle) -> Res<()> {
         )
     };
     set_update_state(&app, updater::State::Installing, Some(found.clone()));
-    if let Err(e) = updater::install(&cfg, &found, &st.exe) {
+    splash::installing(&app, &cfg.current, &found.version);
+    let installed = updater::download_verified(&cfg, &found).and_then(|bin| {
+        splash::status(&app, "Instalando…");
+        updater::replace_exe(&st.exe, &bin)
+    });
+    if let Err(e) = installed {
         log::warn!("atualização descartada: {e:#}");
+        splash::close(&app);
         return Err(update_failed(
             &app,
             format!("Atualização não instalada: {e}"),
         ));
     }
+    splash::status(&app, "Reiniciando…");
     let hidden = app.get_webview_window("main").is_none();
     if let Err(e) = updater::relaunch(&st.exe, &st.argv, hidden) {
+        splash::close(&app);
         return Err(update_failed(
             &app,
             format!(
@@ -702,6 +711,7 @@ fn main() {
     let start_paths = args.send;
     let edge_on = !args.no_edge;
     let hidden = args.hidden && start_paths.is_empty();
+    let relaunched = args.relaunch;
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App {
@@ -757,6 +767,10 @@ fn main() {
             if let (Some(l), Some(token)) = (listener, token) {
                 let h = h.clone();
                 control::serve(l, token, move |m| stage(&h, m.paths));
+            }
+            if relaunched {
+                // Veio de uma atualização: o popup do processo anterior termina aqui, com o visto.
+                splash::done(&h, &current_version());
             }
             spawn_update_checker(h.clone());
             if edge_on {
