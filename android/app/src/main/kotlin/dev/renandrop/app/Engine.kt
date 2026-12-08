@@ -497,10 +497,13 @@ class Engine(private val app: Context) {
         done(RemoteResult.Found(hit.name, route, paired))
     }
 
-    /** Envia para um ou mais aparelhos pareados. `cb(null)` quando entrou na fila; senão a mensagem do erro. */
-    fun send(staged: Staged, peerIds: List<String>, cb: (String?) -> Unit) = probes.execute {
-        fun done(msg: String?) {
-            main.post { cb(msg) }
+    /**
+     * Envia para um ou mais aparelhos pareados. `cb(null, ids)` quando entrou na fila (um id por aparelho, para
+     * acompanhar até a entrega); senão `cb(mensagem do erro, vazio)`.
+     */
+    fun send(staged: Staged, peerIds: List<String>, cb: (String?, List<String>) -> Unit) = probes.execute {
+        fun done(msg: String?, ids: List<String> = emptyList()) {
+            main.post { cb(msg, ids) }
         }
         // Ler o provedor de conteúdo (pasta grande, cópia de tamanho desconhecido) não pode travar o motor.
         val items = try {
@@ -511,14 +514,14 @@ class Engine(private val app: Context) {
         io.execute { enqueueSend(items, peerIds, ::done) }
     }
 
-    private fun enqueueSend(items: List<dev.renandrop.protocol.SendItem>, peerIds: List<String>, done: (String?) -> Unit) {
+    private fun enqueueSend(items: List<dev.renandrop.protocol.SendItem>, peerIds: List<String>, done: (String?, List<String>) -> Unit) {
         try {
             if (synchronized(lock) { node } == null) startNode()
-            val n = synchronized(lock) { node } ?: return done(error ?: "O serviço não está pronto")
-            for (id in peerIds) n.send(id, { synchronized(lock) { addrBook[id] }.orEmpty() }, items)
-            done(null)
+            val n = synchronized(lock) { node } ?: return done(error ?: "O serviço não está pronto", emptyList())
+            val ids = peerIds.map { id -> n.send(id, { synchronized(lock) { addrBook[id] }.orEmpty() }, items) }
+            done(null, ids)
         } catch (e: Exception) {
-            done(e.message ?: "Não foi possível enviar")
+            done(e.message ?: "Não foi possível enviar", emptyList())
         }
         publishSoon()
     }

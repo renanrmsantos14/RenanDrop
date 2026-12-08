@@ -197,7 +197,7 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
                 bar.percent = percentOf(t)
                 val parts = buildList {
                     add("${if (t.direction == Direction.SEND) "Para" else "De"} ${t.peerName}")
-                    add(stateLabel(t.state))
+                    add(stateLabel(t))
                     if (live && t.total > 0) add("${percentOf(t)}%")
                     if (live && t.speed > 0) add(Format.speed(t.speed))
                     if (!live && t.total > 0) add(Format.bytes(t.total))
