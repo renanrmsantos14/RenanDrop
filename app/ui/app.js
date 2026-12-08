@@ -338,6 +338,10 @@ async function setAuto(p, value) {
 }
 
 /* ---------- Recentes ---------- */
+$("clear-recent").addEventListener("click", async () => {
+  await call("clear_finished"); await call("clear_history");
+  S.snap.transfers = S.snap.transfers.filter((t) => !t.finished); S.snap.history = []; renderRecent();
+});
 function recentRow(t) {
   const active = !t.finished;
   const dir = t.dir === "send" ? `Para ${t.peer_name}` : `De ${t.peer_name}`;
@@ -387,7 +391,8 @@ function renderRecent() {
     live.length || hist.length
       ? h("div", { class: "list" }, live.map(recentRow), hist.map(historyRow))
       : h("div", { class: "list" }, h("div", { class: "empty", text: "O que você enviar e receber aparece aqui." })),
-    any ? h("div", { class: "list-foot" }, h("button", { class: "link", text: "Limpar", onclick: async () => { await call("clear_finished"); await call("clear_history"); S.snap.transfers = S.snap.transfers.filter((t) => !t.finished); S.snap.history = []; renderRecent(); } })) : null));
+    null));
+  $("clear-recent").hidden = !any;
 }
 
 /* ---------- janelas (modais) ---------- */

@@ -1,13 +1,13 @@
 # UI do zero (PC e Android)
 
 - Nível: 2 (várias telas em duas plataformas, pedido aberto)
-- Etapa: 5 de 7 Construir
-- Próximo passo: tarefas 1–3 (PC) e 4–5 (Android) em paralelo · sozinho
+- Etapa: 6 de 7 Revisar e verificar
+- Próximo passo: CI (cargo + prints do emulador) e code-review Opus · sozinho
 - Branch e PR: t3/refazer-ui-do-zero · ainda não
 - Protótipo: A · Aparelhos em destaque (`prints/proto-A.png`); B e C descartadas. Referências: LocalSend, Packet, Warp (Flathub)
 - Go: 08/12/2026 08:48 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 08/12/2026 08:48
+- Atualizado: 08/12/2026 08:57
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -27,15 +27,19 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
-| 1 | PC: base visual e tela principal (cabeçalho, grade de aparelhos, Recentes, menu do aparelho) em `app/ui/*` | - | 1, 3, 5, 6, 7 | Duas instâncias sob Xvfb (verificar-app-pc 2–3), prints claro e escuro | Sonnet | pendente |
-| 2 | PC: arrastar até o cartão (posição no evento `drag` em `main.rs`) e painel "Enviar para…" (soltar fora, `--send`) | 1 | 1, 2, 4 | Xvfb: arraste real com xdotool, hash igual no destino (verificar-app-pc 4) | Sonnet | pendente |
-| 3 | PC: Configurações, modais (código, aceite, descartar) e popup de atualização no novo visual | 1 | 8, 9 | verificar-app-pc 5, 9, 10; prints | Sonnet | pendente |
-| 4 | Android: tokens (`Palette`, `Ui`, `Components`), tela principal com grade, Recentes e botão Enviar | - | 10, 11, 14 | `assembleDebug lintDebug testDebugUnitTest`; prints no emulador se houver RAM, senão não provado | Sonnet | pendente |
-| 5 | Android: folha Enviar para (SendPanel/ShareActivity), Pastas do PC, Ajustes e diálogos | 4 | 12, 13 | idem 4; interoperabilidade `:protocol:test` | Sonnet | pendente |
+| 1 | PC: base visual e tela principal (cabeçalho, grade de aparelhos, Recentes, menu do aparelho) em `app/ui/*` | - | 1, 3, 5, 6, 7 | Duas instâncias sob Xvfb (verificar-app-pc 2–3), prints claro e escuro | Sonnet | feito · prints mock (`depois-pc-*`) |
+| 2 | PC: arrastar até o cartão (posição no evento `drag` em `main.rs`) e painel "Enviar para…" (soltar fora, `--send`) | 1 | 1, 2, 4 | Xvfb: arraste real com xdotool, hash igual no destino (verificar-app-pc 4) | Sonnet | feito · drag no mock ok; `main.rs` aguarda CI; arraste real não provado |
+| 3 | PC: Configurações, modais (código, aceite, descartar) e popup de atualização no novo visual | 1 | 8, 9 | verificar-app-pc 5, 9, 10; prints | Sonnet | feito · prints mock |
+| 4 | Android: tokens (`Palette`, `Ui`, `Components`), tela principal com grade, Recentes e botão Enviar | - | 10, 11, 14 | `assembleDebug lintDebug testDebugUnitTest`; prints no emulador se houver RAM, senão não provado | Sonnet | feito · compile/lint/testes locais ok; prints no CI |
+| 5 | Android: folha Enviar para (SendPanel/ShareActivity), Pastas do PC, Ajustes e diálogos | 4 | 12, 13 | idem 4; interoperabilidade `:protocol:test` | Sonnet | feito · idem 4 |
 | 6 | Revisão (code-review Opus com a spec), qualidade, verificar-app-pc/android atualizadas, ux-audit Fluxo | 1–5 | todos | tabela de cenários marcada | Opus | pendente |
 
 ## Pendências e fora de escopo
 - Protocolo, core em Rust e motor de transferência ficam como estão (só UI).
+
+- Ícone PC/celular: o protocolo não informa o tipo; PC usa sempre notebook, Android adivinha pelo nome.
+- Android: "Pastas do PC" só aparece com o aparelho online; pasta é enviada por aparelho (menu), não para vários de uma vez.
+- Mock do PC (`scripts/ui-mock/index.html`) duplica a estrutura de `app/ui/index.html`: mudou um, mude o outro.
 
 ## Retro
 -
