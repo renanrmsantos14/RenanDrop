@@ -52,6 +52,11 @@ class MainActivity : Activity(), RowActions {
 
     // pedidos pendentes
     private lateinit var pendingCard: LinearLayout
+
+    // atualização do app
+    private lateinit var updateCard: LinearLayout
+    private lateinit var updateTitle: TextView
+    private lateinit var updateButton: TextView
     private var pairLayer: Overlay.Layer? = null
     private var pairKey: String? = null
     private var offerLayer: Overlay.Layer? = null
@@ -121,10 +126,16 @@ class MainActivity : Activity(), RowActions {
         if (!NodeService.active) NodeService.start(this)
         engine.onNotice = notice
         engine.addListener(listener)
+        Updater.onChange = { showUpdate(it) }
+        Updater.onError = { ui.toast(it) }
+        showUpdate(Updater.state)
+        Updater.check()
     }
 
     override fun onStop() {
         engine.removeListener(listener)
+        Updater.onChange = null
+        Updater.onError = null
         if (engine.onNotice === notice) engine.onNotice = null
         super.onStop()
     }
@@ -180,6 +191,18 @@ class MainActivity : Activity(), RowActions {
             visibility = View.GONE
         }
         content.addView(pendingCard, ui.lp(top = 8))
+
+        // Versão nova do app
+        updateCard = ui.card(14).apply {
+            background = ui.shape(p.surface, 16f, p.accent)
+            updateTitle = ui.text("", 14f, bold = true)
+            addView(updateTitle)
+            addView(ui.muted("Baixa do GitHub, confere o arquivo e abre o instalador do Android.", 12f), ui.lp(top = 4))
+            updateButton = ui.button("Atualizar", Ui.Kind.PRIMARY) { startUpdate() }
+            addView(updateButton, ui.lp(top = 10))
+            visibility = View.GONE
+        }
+        content.addView(updateCard, ui.lp(top = 8))
 
         // Grade de aparelhos
         hint = ui.muted("", 13f).apply { setPadding(ui.dp(4), ui.dp(8), 0, 0) }
@@ -246,6 +269,40 @@ class MainActivity : Activity(), RowActions {
             w
         }
         setContentView(root)
+    }
+
+    private fun showUpdate(s: Updater.State) {
+        val (title, button, enabled) = when (s) {
+            is Updater.State.Idle -> { ui.visible(updateCard, false); return }
+            is Updater.State.Available -> Triple("Versão ${s.version} disponível", "Atualizar", true)
+            is Updater.State.Downloading -> Triple("Baixando a versão ${s.version}", "Baixando… ${s.percent}%", false)
+            is Updater.State.Installing -> Triple("Instalando a versão ${s.version}", "Abrindo o instalador…", false)
+        }
+        ui.setIfChanged(updateTitle, title)
+        ui.setIfChanged(updateButton, button)
+        updateButton.isEnabled = enabled
+        updateButton.alpha = if (enabled) 1f else 0.6f
+        ui.visible(updateCard, true)
+    }
+
+    private fun startUpdate() {
+        if (!packageManager.canRequestPackageInstalls()) {
+            ui.toast("Permita instalar apps do RenanDrop e toque em Atualizar de novo")
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+                ui.toast("Não foi possível abrir a permissão de instalar apps")
+            }
+            return
+        }
+        val active = engine.snapshot.active
+        if (active > 0) {
+            confirm(
+                "Atualizar agora?",
+                "Há $active transferência(s) em andamento. Elas serão interrompidas; os envios podem ser retomados depois.",
+                "Atualizar mesmo assim", false,
+            ) { Updater.install(this) }
+        } else Updater.install(this)
     }
 
     // ───────────── Atualização por snapshot ─────────────

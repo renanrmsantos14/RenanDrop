@@ -74,7 +74,9 @@ Sem os `ANDROID_*` o workflow avisa e publica sem o APK. Sem `RELEASE_ED25519_KE
 
 ## Android
 
-O APK sai como asset `RenanDrop.apk`, assinado com uma keystore guardada **fora** do repositório (ver `docs/android-assinatura.md`). Neste bloco a atualização do APK é **manual**: baixar o `RenanDrop.apk` do release e instalar por cima (a mesma keystore é obrigatória, senão o Android recusa). O app Android não procura atualizações.
+O APK sai como asset `RenanDrop.apk`, assinado com uma keystore guardada **fora** do repositório (ver `docs/android-assinatura.md`). O release também leva `RenanDrop.apk.version` (a versão de `android/version.properties`, que anda separada da tag do PC).
+
+O app Android procura atualização ao abrir (no máximo a cada 6 h, em `Updater.kt`): lê os últimos releases do GitHub, pega o mais novo que tenha `RenanDrop.apk`, `RenanDrop.apk.version` e `SHA256SUMS` e, se a versão for maior que a instalada, mostra o aviso "Versão X disponível" no topo da tela. "Atualizar" baixa o APK, confere o SHA-256 com o `SHA256SUMS` e abre o instalador do Android (`PackageInstaller`). Na primeira vez o Android pede a permissão "Instalar apps desconhecidos" para o RenanDrop. Com transferências em andamento, o app pergunta antes. A mesma keystore é obrigatória: APK assinado com outra é recusado pelo Android. Releases antigos (sem o `.version`) são ignorados; para instalar um deles, baixe o `RenanDrop.apk` e instale por cima.
 
 ## Rotação da chave
 
