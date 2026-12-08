@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RenanDrop (mock)</title>
+<link rel="stylesheet" href="../../app/ui/style.css">
+</head>
+<body>
+<!-- Mesma estrutura de app/ui/index.html; só o Tauri é falso (mock.js). Serve para provar a UI sem compilar. -->
+<div class="app" id="app">
+  <header class="top">
+    <div>
+      <h1>RenanDrop</h1>
+      <p class="me"><span class="dot on" aria-hidden="true"></span><span id="me"></span></p>
+    </div>
+    <button class="icon-btn" id="btn-settings" title="Configurações" aria-label="Configurações">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </header>
+  <main>
+    <p class="lead" id="lead">Arraste arquivos até um aparelho, ou clique nele para escolher.</p>
+    <section class="grid" id="grid" aria-label="Aparelhos"></section>
+    <p class="hint tailscale" id="tailscale"></p>
+    <div class="section-title"><span>Recentes</span></div>
+    <section id="recent" aria-label="Recentes"></section>
+  </main>
+</div>
+<div class="overlay" id="overlay" hidden></div>
+<aside class="drawer" id="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-title"></aside>
+<div class="modal-host" id="modal-host" hidden></div>
+<div id="menu-host"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="build-version" id="build-version" aria-hidden="true"></div>
+<script src="mock.js"></script>
+<script src="../../app/ui/common.js"></script>
+<script src="../../app/ui/app.js"></script>
+<script src="scene.js"></script>
+</body>
+</html>
