@@ -17,6 +17,26 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.UUID
 
+/** Acima disso (por volta do ano 5138) o valor não está em milissegundos. */
+private const val MAX_PLAUSIBLE_MS = 100_000_000_000_000L
+
+/** Abaixo disso (por volta de 1973) o valor está em segundos, não em milissegundos. */
+private const val MIN_PLAUSIBLE_MS = 100_000_000_000L
+
+/**
+ * Data de modificação em milissegundos desde 1970, que é o que o protocolo espera.
+ * `date_modified` do MediaStore vem em segundos, mas há aparelhos (Xiaomi) e provedores que mandam
+ * milissegundos ou microssegundos; um valor fora da faixa derrubava o recebimento no PC.
+ * Devolve 0 (sem data) quando não dá para interpretar.
+ */
+fun normalizeMtime(raw: Long): Long {
+    if (raw <= 0) return 0
+    var v = raw
+    if (v < MIN_PLAUSIBLE_MS) v *= 1000
+    while (v > MAX_PLAUSIBLE_MS) v /= 1000
+    return if (v in MIN_PLAUSIBLE_MS..MAX_PLAUSIBLE_MS) v else 0
+}
+
 /** Nome, tamanho e data reais de um item vindo do seletor de arquivos ou de "Compartilhar". */
 class Described(val uri: Uri, val name: String, val size: Long, val mtime: Long)
 
@@ -29,7 +49,7 @@ object SendBuilder {
     fun describe(cr: ContentResolver, uri: Uri): Described {
         if (uri.scheme == "file") {
             val f = File(uri.path.orEmpty())
-            return Described(uri, f.name.ifEmpty { "arquivo" }, if (f.isFile) f.length() else -1, f.lastModified())
+            return Described(uri, f.name.ifEmpty { "arquivo" }, if (f.isFile) f.length() else -1, normalizeMtime(f.lastModified()))
         }
         var name: String? = null
         var size = -1L
@@ -43,8 +63,9 @@ object SendBuilder {
                     if (s >= 0 && !c.isNull(s)) size = c.getLong(s)
                     val lm = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
                     val dm = c.getColumnIndex("date_modified")
-                    if (lm >= 0 && !c.isNull(lm)) mtime = c.getLong(lm)
-                    else if (dm >= 0 && !c.isNull(dm)) mtime = c.getLong(dm) * 1000
+                    // Cada provedor usa uma unidade (s, ms ou até µs): normalizeMtime devolve sempre ms.
+                    if (lm >= 0 && !c.isNull(lm)) mtime = normalizeMtime(c.getLong(lm))
+                    else if (dm >= 0 && !c.isNull(dm)) mtime = normalizeMtime(c.getLong(dm))
                 }
             }
         } catch (_: Exception) {
