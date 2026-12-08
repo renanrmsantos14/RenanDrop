@@ -7,7 +7,7 @@
 - Protótipo: A · Aparelhos em destaque (`prints/proto-A.png`); B e C descartadas. Referências: LocalSend, Packet, Warp (Flathub)
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 08/12/2026 09:20
+- Atualizado: 08/12/2026 08:48
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
