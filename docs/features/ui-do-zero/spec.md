@@ -3,9 +3,9 @@
 **Objetivo:** enviar um arquivo com um gesto: arrastar (PC) ou tocar (Android) no aparelho de destino. Tudo numa tela só, com visual nativo e discreto. Base: variação A "Aparelhos em destaque" (`prints/proto-A.png`).
 
 ## Estrutura (PC e Android)
-- Cabeçalho: "RenanDrop", "● Visível como <nome> · porta <n>" (a porta fica), engrenagem (Configurações).
+- Cabeçalho: "RenanDrop", "● Visível como <nome> · porta <n>" (a porta fica), botão "Enviar…" (menu Arquivos / Pasta, para enviar sem arrastar) e engrenagem (Configurações).
 - Grade de aparelhos: um cartão por aparelho pareado (ícone PC/celular, nome, estado "Pronto", "Fora da rede", "Enviando 42%"), depois os encontrados não pareados ("Toque para parear") e um cartão "Parear / adicionar por nome ou IP".
-- "Recentes": uma lista com o que está em andamento no topo (barra, %, MB/s, Cancelar) e o histórico abaixo (Mostrar/Abrir). Substitui as abas Transferências e Histórico. "Limpar" fica no fim da lista.
+- "Recentes": uma lista com o que está em andamento no topo (barra, %, MB/s, Cancelar) e o histórico abaixo (Mostrar/Abrir). Substitui as abas Transferências e Histórico. "Limpar" fica à direita do título "Recentes", com confirmação ("Limpar o histórico e as transferências concluídas?").
 - Pedidos (pareamento com código de 6 dígitos, aceitar envio) em modal, como hoje, no novo visual.
 - Claro/escuro automático, cor de destaque única (azul), fonte do sistema. Versão `vX · dd/mm/aaaa HH:mm` no canto, sem capturar clique.
 

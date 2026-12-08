@@ -14,13 +14,15 @@ const TAILSCALE = {
   disconnected: "Tailscale desconectado: só a rede local por enquanto.",
   off: "Tailscale desligado nas configurações.",
 };
-const HISTORY_SHOWN = 30;
+const HISTORY_SHOWN = 30; // acima disso o histórico mostra "Mostrar tudo (N)"
 
 const S = {
   snap: null,
   staged: [], // itens do painel "Enviar para…"
   targets: new Set(),
-  menu: null, // { id, x, y }
+  menu: null, // { id, x, y, alignRight } do aparelho; ou { kind: "send", x, y, alignRight }
+  dropId: null, // cartão sob o arraste (sobrevive ao redesenho da grade)
+  showAll: false, // histórico completo em Recentes
   drawer: null, // { draft, saving }
   modals: [], // { key, node, onOutside }
 };
@@ -87,9 +89,10 @@ async function load() {
   applyTheme(snap.settings.theme);
   markUpdate();
   showVersion(snap.version);
-  for (const ev of snap.pending) openPrompt(ev);
   renderAll();
+  // Itens entregues na abertura primeiro; o pedido de pareamento pendente fica por cima.
   await pullStaged();
+  for (const ev of snap.pending) openPrompt(ev);
 }
 async function pullStaged() {
   const paths = await call("take_staged");
@@ -154,9 +157,11 @@ function peerAt(x, y) {
   return p && p.online ? p : null;
 }
 function markDrop(id) {
+  S.dropId = id || null;
   for (const c of $("grid").querySelectorAll("[data-peer]")) c.classList.toggle("drop-target", c.dataset.peer === id);
 }
 function onDrag(ev) {
+  if (!ev.over) S.dropId = null;
   document.body.classList.toggle("dragging", !!ev.over);
   markDrop(ev.over && !S.modals.length ? peerAt(ev.x, ev.y)?.id : null);
 }
@@ -218,19 +223,27 @@ function peerState(p) {
 
 function peerCard(p) {
   const canSend = p.paired && p.online;
-  const props = { class: "device" + (canSend ? " go" : "") + (p.online ? "" : " off"), "data-peer": p.id, title: p.online ? [ROUTES[p.route], p.addr].filter(Boolean).join(" · ") : "Aparelho fora da rede" };
+  const props = {
+    class: "device" + (canSend ? " go send" : "") + (p.online ? "" : " off") + (S.dropId === p.id ? " drop-target" : ""),
+    "data-peer": p.id, title: p.online ? [ROUTES[p.route], p.addr].filter(Boolean).join(" · ") : "Aparelho fora da rede",
+  };
+  // O clique do cartão é um <button> que o cobre; ⋯ e Parear ficam ao lado dele, nunca dentro.
+  let main = null;
   if (canSend) {
-    Object.assign(props, {
-      role: "button", tabindex: "0", "aria-label": `Enviar arquivos para ${p.name}`,
-      onclick: () => pickFor(p, false),
-      onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pickFor(p, false); } },
-    });
+    main = h("button", { class: "card-main", "aria-label": `Enviar para ${p.name}`, onclick: () => pickFor(p, false) });
   } else if (!p.paired && p.online) {
-    Object.assign(props, { class: props.class + " go", onclick: () => call("pair", { peerId: p.id }) });
+    props.class += " go";
+    main = h("button", { class: "card-main", "aria-label": `Parear com ${p.name}`, onclick: () => call("pair", { peerId: p.id }) });
   }
-  props.oncontextmenu = (e) => { e.preventDefault(); openMenu(p, e.clientX, e.clientY); };
+  props.oncontextmenu = (e) => {
+    e.preventDefault();
+    // Menu de contexto pelo teclado (Shift+F10) vem sem posição: ancora no cartão.
+    if (!e.clientX && !e.clientY) { const r = e.currentTarget.getBoundingClientRect(); openMenu(p, r.left + r.width / 2, r.top + r.height / 2); }
+    else openMenu(p, e.clientX, e.clientY);
+  };
   const open = S.menu?.id === p.id;
   return h("div", props,
+    main,
     h("div", { class: "avatar" }, icon("laptop")),
     h("div", { class: "name", text: p.name }),
     h("div", { class: "state" }, h("span", { class: "dot" + (p.online ? " on" : "") }), h("span", { text: peerState(p) })),
@@ -260,7 +273,7 @@ function renderPeers() {
   $("tailscale").textContent = TAILSCALE[s.tailscale] || "";
   $("tailscale").hidden = !TAILSCALE[s.tailscale];
   $("lead").hidden = !paired.length;
-  if (S.menu && !S.snap.peers.some((p) => p.id === S.menu.id)) closeMenu();
+  if (S.menu?.id && !S.snap.peers.some((p) => p.id === S.menu.id)) closeMenu();
 }
 
 /* ---------- menu do aparelho ---------- */
@@ -272,16 +285,42 @@ function openMenu(p, x, y, alignRight) {
 }
 function closeMenu(restore) {
   if (!S.menu) return;
-  const id = S.menu.id;
+  const { id, kind } = S.menu;
   S.menu = null;
   $("menu-host").replaceChildren();
   renderPeers();
-  if (restore) $("grid").querySelector(`[data-peer="${CSS.escape(id)}"] .more`)?.focus();
+  if (restore && kind === "send") $("btn-send").focus();
+  else if (restore) $("grid").querySelector(`[data-peer="${CSS.escape(id)}"] .more`)?.focus();
 }
 const effectiveAuto = (p) => (p.auto_accept ?? S.snap.settings.auto_accept);
 
+/** Menu do botão "Enviar…" do cabeçalho: escolher arquivos ou uma pasta sem arrastar. */
+function openSendMenu() {
+  if (S.menu?.kind === "send") return closeMenu();
+  const r = $("btn-send").getBoundingClientRect();
+  S.menu = { kind: "send", x: r.right, y: r.bottom + 4, alignRight: true };
+  renderPeers();
+  drawMenu();
+  $("menu-host").querySelector("button:not(:disabled)")?.focus();
+  $("btn-send").setAttribute("aria-expanded", "true");
+}
+async function pickToSend(folder) {
+  closeMenu();
+  const paths = await call("pick_paths", { folder });
+  if (paths?.length) { paths.forEach(addStaged); openSendPanel(); }
+}
+
 function drawMenu() {
   const host = $("menu-host");
+  $("btn-send").setAttribute("aria-expanded", String(S.menu?.kind === "send"));
+  if (S.menu?.kind === "send") {
+    const m = h("div", { class: "menu narrow", role: "menu", "aria-label": "Enviar" },
+      h("button", { role: "menuitem", text: "Arquivos…", onclick: () => pickToSend(false) }),
+      h("button", { role: "menuitem", text: "Pasta…", onclick: () => pickToSend(true) }));
+    host.replaceChildren(m);
+    placeMenu(m);
+    return;
+  }
   const p = S.menu && S.snap.peers.find((q) => q.id === S.menu.id);
   if (!p) { host.replaceChildren(); return; }
   const idx = host.contains(document.activeElement) ? [...host.querySelectorAll("button")].indexOf(document.activeElement) : -1;
@@ -305,10 +344,13 @@ function drawMenu() {
   }
   const m = h("div", { class: "menu", role: "menu", "aria-label": `Opções de ${p.name}` }, items);
   host.replaceChildren(m);
+  placeMenu(m);
+  if (idx >= 0) m.querySelectorAll("button")[idx]?.focus();
+}
+function placeMenu(m) {
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(S.menu.x - (S.menu.alignRight ? r.width : 0), innerWidth - r.width - 8)) + "px";
   m.style.top = Math.max(8, Math.min(S.menu.y, innerHeight - r.height - 8)) + "px";
-  if (idx >= 0) m.querySelectorAll("button")[idx]?.focus();
 }
 /** Ligar pede confirmação (dá acesso de leitura); desligar é imediato. */
 function browseToggle(p) {
@@ -338,16 +380,23 @@ async function setAuto(p, value) {
 }
 
 /* ---------- Recentes ---------- */
-$("clear-recent").addEventListener("click", async () => {
-  await call("clear_finished"); await call("clear_history");
-  S.snap.transfers = S.snap.transfers.filter((t) => !t.finished); S.snap.history = []; renderRecent();
+$("clear-recent").addEventListener("click", () => {
+  const go = async () => {
+    closeModal("clear");
+    await call("clear_finished"); await call("clear_history");
+    S.snap.transfers = S.snap.transfers.filter((t) => !t.finished); S.snap.history = []; S.showAll = false; renderRecent();
+  };
+  openModal("clear",
+    modal("Limpar o histórico e as transferências concluídas?", h("p", { text: "Os arquivos já recebidos continuam na pasta de recebimento; só a lista some." }),
+      [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("clear") }), h("button", { class: "btn danger", text: "Limpar", onclick: go })]),
+    () => closeModal("clear"));
 });
 function recentRow(t) {
   const active = !t.finished;
   const dir = t.dir === "send" ? `Para ${t.peer_name}` : `De ${t.peer_name}`;
-  const bits = [dir];
+  const bits = [dir, `${t.files} ${t.files === 1 ? "arquivo" : "arquivos"}`];
   if (active) {
-    bits.push(t.total ? `${Math.round(pct(t))}%` : STATES[t.state] || t.state);
+    bits.push(t.total ? `${fmtBytes(t.bytes)} de ${fmtBytes(t.total)}` : STATES[t.state] || t.state);
     if (t.speed > 0) bits.push(`${fmtBytes(t.speed)}/s`);
   } else {
     bits.push(STATES[t.state] || t.state);
@@ -363,7 +412,7 @@ function recentRow(t) {
     h("div", { class: "grow" },
       h("div", { class: "title", text: t.summary || "Transferência", title: t.summary }),
       active || t.error || t.state === "failed" ? h("div", { class: "bar" + (t.state === "failed" ? " bad" : ""), role: "progressbar", "aria-label": "Progresso", "aria-valuenow": String(Math.round(pct(t))), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct(t)}%` })) : null,
-      h("div", { class: "sub", text: bits.join(" · ") }),
+      h("div", { class: "sub" }, h("span", { class: "sub-text", text: bits.join(" · ") }), t.route ? h("span", { class: "pill " + t.route, text: ROUTES[t.route] || t.route }) : null),
       t.error ? h("div", { class: "err", text: t.error }) : null),
     btns.length ? h("div", { class: "acts" }, btns) : null);
 }
@@ -385,13 +434,14 @@ function renderRecent() {
   const live = [...S.snap.transfers].filter((t) => !t.finished || (t.dir === "send" && t.state !== "done" && !t.id.startsWith("p")))
     .sort((a, b) => Number(a.finished) - Number(b.finished) || b.started - a.started);
   const twin = (e) => live.some((t) => t.finished && t.dir === e.dir && t.peer_name === e.peer && t.summary === e.summary && t.state === e.status);
-  const hist = S.snap.history.filter((e) => !twin(e)).slice(0, HISTORY_SHOWN);
+  const all = S.snap.history.filter((e) => !twin(e));
+  const hist = S.showAll ? all : all.slice(0, HISTORY_SHOWN);
   const any = S.snap.transfers.some((t) => t.finished) || S.snap.history.length;
   keepFocus($("recent"), () => fill($("recent"),
     live.length || hist.length
       ? h("div", { class: "list" }, live.map(recentRow), hist.map(historyRow))
       : h("div", { class: "list" }, h("div", { class: "empty", text: "O que você enviar e receber aparece aqui." })),
-    null));
+    all.length > hist.length ? h("div", { class: "list-foot" }, h("button", { class: "link", text: `Mostrar tudo (${all.length})`, onclick: () => { S.showAll = true; renderRecent(); } })) : null));
   $("clear-recent").hidden = !any;
 }
 
@@ -421,6 +471,14 @@ function modal(title, body, actions) {
     h("h2", { text: title }), body, h("div", { class: "modal-actions" }, actions));
 }
 
+/** Confirmação de descarte (gaveta, Renomear, Adicionar, itens do Enviar para…): clique fora ou Esc continuam editando. */
+function askDiscard(title, text, discard) {
+  openModal("discard",
+    modal(title, h("p", { text }),
+      [h("button", { class: "btn primary", text: "Continuar editando", onclick: () => closeModal("discard") }), h("button", { class: "btn danger", text: "Descartar", onclick: () => { closeModal("discard"); discard(); } })]),
+    () => closeModal("discard"));
+}
+
 function openPrompt(ev) {
   if (ev.type === "pair_prompt") {
     const answer = (ok) => { closeModal("pair"); S.snap.pending = S.snap.pending.filter((e) => e.req_id !== ev.req_id); call("confirm_pair", { reqId: ev.req_id, ok }); };
@@ -445,7 +503,9 @@ function renameDialog(p) {
   const input = h("input", { class: "input", value: p.name, "aria-label": "Novo nome" });
   const save = async () => { const v = input.value.trim(); closeModal("rename"); if (v && v !== p.name) { await call("rename_peer", { id: p.id, name: v }); refreshPeers(); } };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
-  openModal("rename", modal("Renomear aparelho", input, [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("rename") }), h("button", { class: "btn primary", text: "Salvar", onclick: save })]), () => closeModal("rename"));
+  const leave = () => closeModal("rename");
+  const tryLeave = () => (input.value.trim() !== p.name ? askDiscard("Descartar alterações?", "O novo nome ainda não foi salvo.", leave) : leave());
+  openModal("rename", modal("Renomear aparelho", input, [h("button", { class: "btn", text: "Cancelar", onclick: leave }), h("button", { class: "btn primary", text: "Salvar", onclick: save })]), tryLeave);
   input.select();
 }
 
@@ -468,11 +528,13 @@ function addDialog() {
     if (p) { closeModal("add"); toast(`${p.name} encontrado`); refreshPeers(); }
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+  const leave = () => closeModal("add");
+  const tryLeave = () => (input.value.trim() ? askDiscard("Descartar alterações?", "O nome ou IP digitado ainda não foi adicionado.", leave) : leave());
   openModal("add",
     modal("Adicionar por nome ou IP",
       h("div", {}, input, h("p", { class: "hint", text: "Aparelhos da rede local aparecem sozinhos na grade. Para os de fora, use o nome do Tailscale ou o IP 100.x." })),
-      [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("add") }), h("button", { class: "btn primary", text: "Adicionar", onclick: add })]),
-    () => closeModal("add"));
+      [h("button", { class: "btn", text: "Cancelar", onclick: leave }), h("button", { class: "btn primary", text: "Adicionar", onclick: add })]),
+    tryLeave);
   input.focus();
 }
 
@@ -483,7 +545,8 @@ function openSendPanel() {
   if (!S.staged.length) return;
   if (sendOpen()) return renderSend();
   const node = h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Enviar para…" });
-  openModal("send", node, cancelSend);
+  // Clique fora/Esc com itens pedem confirmação; o botão Cancelar descarta direto.
+  openModal("send", node, () => (S.staged.length ? askDiscard("Descartar os itens?", "Os arquivos escolhidos não serão enviados.", cancelSend) : cancelSend()));
   renderSend();
   node.querySelector(".target:not(:disabled), .btn.primary:not(:disabled)")?.focus();
 }
@@ -602,10 +665,7 @@ function sharedBlock() {
 function requestCloseSettings() {
   if (!S.drawer || S.drawer.saving || installing()) return;
   if (!dirty()) return closeSettings();
-  openModal("discard",
-    modal("Descartar alterações?", h("p", { text: "As mudanças nas configurações ainda não foram salvas." }),
-      [h("button", { class: "btn primary", text: "Continuar editando", onclick: () => closeModal("discard") }), h("button", { class: "btn danger", text: "Descartar", onclick: () => { closeModal("discard"); closeSettings(); } })]),
-    () => closeModal("discard"));
+  askDiscard("Descartar alterações?", "As mudanças nas configurações ainda não foram salvas.", closeSettings);
 }
 function closeSettings() {
   S.drawer = null;
@@ -681,7 +741,12 @@ $("overlay").addEventListener("mousedown", requestCloseSettings);
 
 /* ---------- ligações fixas ---------- */
 $("btn-settings").addEventListener("click", openSettings);
-document.addEventListener("click", (e) => { if (S.menu && !e.target.closest?.(".menu, .more")) closeMenu(); });
+$("btn-send").addEventListener("click", openSendMenu);
+// Com o menu aberto, o clique fora só fecha o menu: não chega ao cartão por baixo.
+document.addEventListener("click", (e) => {
+  if (!S.menu || e.target.closest?.(".menu, .more, #btn-send")) return;
+  e.preventDefault(); e.stopPropagation(); closeMenu();
+}, true);
 /** Mantém o Tab dentro da janela ou da gaveta aberta. */
 function trapTab(e, box) {
   const f = [...box.querySelectorAll("button, input, select, [tabindex='0']")].filter((el) => !el.disabled && el.offsetParent !== null);
