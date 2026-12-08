@@ -948,15 +948,14 @@ class MainActivity : Activity(), RowActions {
             }.also { b -> themeRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (m != ThemeMode.AUTO) marginStart = ui.dp(6) }) }
         }
         var styled: ThemeMode? = null
-        fun styleThemes() = ThemeMode.entries.forEachIndexed { i, m ->
-            val sel = current.theme == m
-            themeButtons[i].background = ui.ripple(ui.shape(if (sel) ui.p.accent else ui.p.surface2, 12f, if (sel) ui.p.accent else ui.p.border))
-            themeButtons[i].setTextColor(if (sel) ui.p.onAccent else ui.p.text)
-            themeButtons[i].isSelected = sel
-        }
         // Roda a cada snapshot: só refaz os fundos quando o tema escolhido muda (trocar o fundo corta o efeito de toque).
-        updaters.add { if (styled != current.theme) { styleThemes(); styled = current.theme } }
-        updaters.last()()
+        fun styleThemes() {
+            if (styled == current.theme) return
+            styled = current.theme
+            ThemeMode.entries.forEachIndexed { i, m -> styleTheme(themeButtons[i], current.theme == m) }
+        }
+        styleThemes()
+        updaters.add { styleThemes() }
         look.addView(themeRow, ui.lp(top = 10))
 
         // Bateria: só enquanto o sistema restringe o app em segundo plano
@@ -1013,6 +1012,12 @@ class MainActivity : Activity(), RowActions {
         layer = overlay.modal(box) { requestClose() }
     }
 
+
+    private fun styleTheme(b: TextView, sel: Boolean) {
+        b.background = ui.ripple(ui.shape(if (sel) ui.p.accent else ui.p.surface2, 12f, if (sel) ui.p.accent else ui.p.border))
+        b.setTextColor(if (sel) ui.p.onAccent else ui.p.text)
+        b.isSelected = sel
+    }
 
     /** Foto de exemplo na galeria (só nas provas de tela, em build de depuração): dá à miniatura algo real para carregar. */
     private fun samplePhoto(): String? = runCatching {
