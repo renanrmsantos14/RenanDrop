@@ -158,9 +158,11 @@ class MainActivity : Activity(), RowActions {
 
         // Cabeçalho: nome, "Visível como", Ajustes
         val header = ui.hbox().apply { setPadding(ui.dp(20), ui.dp(12), ui.dp(8), ui.dp(4)) }
-        status = chip(ui.p.muted)
+        // O nome longo é que encolhe; a etiqueta de aviso aparece inteira.
+        status = chip(ui.p.muted).apply { maxWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt() }
         tsChip = chip(ui.p.warn, ui.shape((ui.p.warn and 0x00FFFFFF) or 0x29000000, 99f)).apply {
             text = "Só rede local"
+            ellipsize = null
             setOnClickListener { snap?.let { ui.toast(tailscaleText(it.tailscale)) } }
             visibility = View.GONE
         }
