@@ -177,23 +177,36 @@ class UriSource(private val cr: ContentResolver, private val uri: Uri) : ByteSou
 }
 
 /** O que a pessoa escolheu enviar: arquivos, uma pasta ou texto compartilhado. */
-class Staged(val uris: List<Uri>, val tree: Uri? = null, val text: String? = null) {
-    val isEmpty: Boolean get() = uris.isEmpty() && tree == null && text.isNullOrEmpty()
+class Staged(val uris: List<Uri>, val trees: List<Uri> = emptyList(), val text: String? = null) {
+    val isEmpty: Boolean get() = uris.isEmpty() && trees.isEmpty() && text.isNullOrEmpty()
+
+    /** Quantidade de itens escolhidos (cada pasta conta como um). */
+    val count: Int get() = uris.size + trees.size + (if (text.isNullOrEmpty()) 0 else 1)
+
+    /** Acrescenta arquivos e/ou uma pasta à seleção, sem repetir o que já está nela. */
+    fun plus(moreUris: List<Uri>, tree: Uri? = null): Staged =
+        Staged((uris + moreUris).distinct(), if (tree != null) (trees + tree).distinct() else trees, text)
 
     /** Itens de envio (consulta o provedor de conteúdo: chame fora da thread principal). */
-    fun build(ctx: Context): List<SendItem> =
-        if (tree != null) SendBuilder.treeItems(ctx, tree) else SendBuilder.items(ctx, uris, text)
+    fun build(ctx: Context): List<SendItem> {
+        val out = ArrayList<SendItem>()
+        for (t in trees) out.addAll(SendBuilder.treeItems(ctx, t))
+        if (uris.isNotEmpty() || !text.isNullOrEmpty()) out.addAll(SendBuilder.items(ctx, uris, text))
+        if (out.isEmpty()) throw IOException("nada para enviar")
+        return out
+    }
 
     /** Texto curto para a pessoa conferir antes de enviar ("foto.jpg e mais 2 · 14,2 MB"). Fora da thread principal. */
     fun describe(ctx: Context): String {
         val cr = ctx.contentResolver
-        if (tree != null) return "Pasta ${SendBuilder.treeName(cr, tree)}"
         val ds = uris.take(50).map { SendBuilder.describe(cr, it) }
-        val names = ds.map { it.name }.toMutableList()
+        val names = ArrayList<String>()
+        for (t in trees) names.add("Pasta ${SendBuilder.treeName(cr, t)}")
+        names.addAll(ds.map { it.name })
         if (!text.isNullOrEmpty()) names.add("Texto compartilhado")
         if (names.isEmpty()) return ""
         val total = ds.sumOf { maxOf(it.size, 0) }
-        val more = uris.size + (if (text.isNullOrEmpty()) 0 else 1) - 1
+        val more = count - 1
         val head = if (more > 0) "${names.first()} e mais $more" else names.first()
         return if (total > 0) "$head · ${Format.bytes(total)}" else head
     }

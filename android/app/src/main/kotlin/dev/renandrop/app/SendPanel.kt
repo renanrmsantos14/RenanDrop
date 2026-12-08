@@ -1,11 +1,14 @@
 package dev.renandrop.app
 
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -18,6 +21,9 @@ class SendPanel(
     private val engine: Engine,
     private val onSent: () -> Unit,
     private val onPairFirst: () -> Unit,
+    /** Quando informados, a folha mostra "+ Arquivos" e "+ Pasta" para acrescentar itens à seleção. */
+    private val onAddFiles: (() -> Unit)? = null,
+    private val onAddFolder: (() -> Unit)? = null,
 ) {
     val view: LinearLayout = ui.vbox()
     private val what = ui.text("", 15f, bold = true)
@@ -38,6 +44,12 @@ class SendPanel(
     init {
         view.addView(what)
         view.addView(detail, ui.lp(top = 2))
+        if (onAddFiles != null || onAddFolder != null) {
+            val adds = ui.hbox()
+            onAddFiles?.let { f -> adds.addView(ui.button("+ Arquivos", Ui.Kind.GHOST) { f() }, ui.lp(w = -2)) }
+            onAddFolder?.let { f -> adds.addView(ui.button("+ Pasta", Ui.Kind.GHOST) { f() }, ui.lp(w = -2).apply { marginStart = ui.dp(8) }) }
+            view.addView(adds, ui.lp(top = 4))
+        }
         view.addView(ui.gap(10))
         view.addView(list)
         empty.addView(ui.muted("Nenhum aparelho pareado ainda."))
@@ -56,9 +68,25 @@ class SendPanel(
         touched = false
         sending = false
         error.visibility = View.GONE
+        describeStaged(s)
+        last?.let { render(it) }
+    }
+
+    /** Há itens escolhidos (a folha pergunta antes de descartar). */
+    val hasItems: Boolean get() = staged?.isEmpty == false
+
+    /** Acrescenta itens à seleção atual, mantendo os aparelhos já marcados. */
+    fun add(uris: List<Uri>, tree: Uri?) {
+        val s = (staged ?: Staged(emptyList())).plus(uris, tree)
+        staged = s
+        error.visibility = View.GONE
+        describeStaged(s)
+    }
+
+    private fun describeStaged(s: Staged) {
         what.text = when {
-            s.tree != null -> "Pasta"
-            s.uris.size + (if (s.text.isNullOrEmpty()) 0 else 1) > 1 -> "${s.uris.size + (if (s.text.isNullOrEmpty()) 0 else 1)} itens"
+            s.count > 1 -> "${s.count} itens"
+            s.trees.isNotEmpty() -> "Pasta"
             else -> "Arquivo"
         }
         detail.text = "Lendo…"
@@ -71,7 +99,6 @@ class SendPanel(
             }
             main.post { if (staged === s) detail.text = d }
         }.start()
-        last?.let { render(it) }
     }
 
     fun render(s: Snapshot) {
@@ -121,7 +148,7 @@ class SendPanel(
     /** Linha de aparelho: ícone, nome, estado e caixa de seleção; a linha inteira é o alvo do toque. */
     private inner class CheckRow(item: PeerRow) : RowView<PeerRow>(ui.hbox()) {
         private var id = item.id
-        private var silent = false
+        private var checked = false
         private val box = CheckBox(ui.ctx).apply {
             buttonTintList = ColorStateList.valueOf(ui.p.accent)
             isClickable = false
@@ -147,9 +174,20 @@ class SendPanel(
             }
             row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12) })
             row.addView(box)
+            // TalkBack: a linha inteira é uma caixa de seleção e anuncia marcada/desmarcada.
+            row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = CheckBox::class.java.name
+                    info.isCheckable = true
+                    info.isChecked = checked
+                }
+            }
             row.setOnClickListener {
-                val v = !box.isChecked
+                val v = !checked
+                checked = v
                 box.isChecked = v
+                row.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_CLICKED)
                 touched = true
                 if (v) selected.add(id) else selected.remove(id)
                 refreshButton()
@@ -171,9 +209,8 @@ class SendPanel(
             val st = if (item.online) "Pronto · ${routeLabel(item.route ?: Route.LAN)}" else "Fora da rede: o envio espera ele voltar"
             ui.setIfChanged(sub, st)
             view.contentDescription = "${item.name}, $st"
-            silent = true
-            box.isChecked = item.id in selected
-            silent = false
+            checked = item.id in selected
+            box.isChecked = checked
         }
     }
 }

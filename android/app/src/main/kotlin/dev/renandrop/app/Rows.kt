@@ -59,6 +59,9 @@ fun isPhoneName(n: String): Boolean {
     return listOf("pixel", "galaxy", "iphone", "celular", "phone", "moto", "xiaomi", "redmi", "poco", "samsung").any { it in l }
 }
 
+/** Palpite para "Pastas do PC": só aparelho que parece computador e está na rede (o protocolo não diz se o PC liberou pastas). */
+fun showsPcFolders(p: PeerRow): Boolean = p.online && !isPhoneName(p.name)
+
 /** Cartão de aparelho da grade: ícone, nome e estado. Toque envia (pareado online) ou pareia; toque longo ou ⋯ abre o menu. */
 class DeviceCardView(private val ui: Ui, private val act: RowActions) : RowView<PeerRow>(FrameLayout(ui.ctx)) {
     private val iconHolder = FrameLayout(ui.ctx)
