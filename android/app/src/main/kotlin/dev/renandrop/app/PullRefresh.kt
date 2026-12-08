@@ -1,10 +1,12 @@
 package dev.renandrop.app
 
+import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ScrollView
 
@@ -21,8 +23,24 @@ class PullRefresh(ui: Ui, private val scroll: ScrollView, private val onRefresh:
     private var downY = 0f
     private var pulling = false
     private var pull = 0f
+    private var multi = false
 
     init {
+        // Alternativa ao gesto para TalkBack e teclado.
+        accessibilityDelegate = object : AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(R_ID_REFRESH, "Procurar de novo"))
+            }
+
+            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                if (action == R_ID_REFRESH) {
+                    onRefresh()
+                    return true
+                }
+                return super.performAccessibilityAction(host, action, args)
+            }
+        }
         addView(label, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(40), Gravity.TOP))
         addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
@@ -32,8 +50,15 @@ class PullRefresh(ui: Ui, private val scroll: ScrollView, private val onRefresh:
             MotionEvent.ACTION_DOWN -> {
                 downY = e.y
                 pulling = false
+                multi = false
             }
-            MotionEvent.ACTION_MOVE -> if (!pulling && e.y - downY > slop && !scroll.canScrollVertically(-1)) {
+            // Segundo dedo: não é um puxão (zoom, rolagem com dois dedos).
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                multi = true
+                if (pulling) release(false)
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> if (!multi && !pulling && e.y - downY > slop && !scroll.canScrollVertically(-1)) {
                 pulling = true
                 downY = e.y
             }
@@ -48,18 +73,27 @@ class PullRefresh(ui: Ui, private val scroll: ScrollView, private val onRefresh:
                 scroll.translationY = pull
                 label.alpha = pull / trigger
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (pulling) {
-                pulling = false
-                val fire = e.actionMasked == MotionEvent.ACTION_UP && pull >= trigger
-                if (fire) onRefresh()
-                scroll.animate().translationY(0f).setDuration(200).start()
-                label.animate().alpha(0f).setStartDelay(if (fire) 900L else 0L).setDuration(200).start()
-                pull = 0f
-                if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
+            // Dois dedos cancelam o puxão; levantar um deles não o retoma (só um novo toque).
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                multi = true
+                if (pulling) release(false)
             }
+            MotionEvent.ACTION_POINTER_UP -> Unit
+            MotionEvent.ACTION_CANCEL -> if (pulling) release(false)
+            MotionEvent.ACTION_UP -> if (pulling) release(pull >= trigger)
         }
         return true
     }
 
-    override fun performClick(): Boolean = super.performClick()
+    private fun release(fire: Boolean) {
+        pulling = false
+        if (fire) onRefresh()
+        scroll.animate().translationY(0f).setDuration(200).start()
+        label.animate().alpha(0f).setStartDelay(if (fire) 900L else 0L).setDuration(200).start()
+        pull = 0f
+    }
+
+    private companion object {
+        val R_ID_REFRESH = View.generateViewId()
+    }
 }

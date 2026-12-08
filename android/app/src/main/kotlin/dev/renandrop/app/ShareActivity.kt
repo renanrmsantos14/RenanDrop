@@ -120,6 +120,6 @@ class ShareActivity : Activity() {
         // file:// daria ao app de origem acesso aos arquivos privados do RenanDrop; só content:// passa.
         uris.removeAll { it.scheme != "content" }
         val text = if (uris.isEmpty()) i.getStringExtra(Intent.EXTRA_TEXT) else null
-        return Staged(uris.toList(), null, text)
+        return Staged(uris.toList(), emptyList(), text)
     }
 }

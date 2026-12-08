@@ -21,7 +21,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import dev.renandrop.protocol.DEFAULT_PORT
 import dev.renandrop.protocol.TransferInfo
 import dev.renandrop.protocol.TransferState
 
@@ -41,11 +40,15 @@ class MainActivity : Activity(), RowActions {
 
     // cabeçalho
     private lateinit var status: TextView
+    private lateinit var folderLine: TextView
 
     // enviar
     private lateinit var sendPanel: SendPanel
     private var sheetLayer: Overlay.Layer? = null
     private var pickTarget: String? = null
+
+    /** A próxima escolha de arquivo/pasta acrescenta à folha "Enviar para…" aberta, em vez de iniciar um envio. */
+    private var addingToSheet = false
 
     // pedidos pendentes
     private lateinit var pendingCard: LinearLayout
@@ -109,7 +112,7 @@ class MainActivity : Activity(), RowActions {
         }
         if (i.getBooleanExtra(EXTRA_SEND, false)) {
             i.removeExtra(EXTRA_SEND)
-            root.post { pickFiles(null) }
+            root.post { chooseWhatToSend() }
         }
     }
 
@@ -145,9 +148,11 @@ class MainActivity : Activity(), RowActions {
         // Cabeçalho: nome, "Visível como", Ajustes
         val header = ui.hbox().apply { setPadding(ui.dp(20), ui.dp(12), ui.dp(8), ui.dp(4)) }
         status = ui.muted("", 13f)
+        folderLine = ui.muted("", 12f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }
         val titles = ui.vbox().apply {
             addView(ui.text("RenanDrop", 24f, bold = true))
             addView(status, ui.lp(top = 4))
+            addView(folderLine, ui.lp(top = 1))
         }
         header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(ui.iconButton(Icon.GEAR, "Ajustes") { openSettings() })
@@ -209,20 +214,25 @@ class MainActivity : Activity(), RowActions {
             elevation = ui.dpf(6f)
             isClickable = true
             isFocusable = true
-            contentDescription = "Enviar arquivos"
+            contentDescription = "Enviar"
             addView(ui.icon(Icon.SEND, p.onAccent, 22))
-            addView(ui.text("Enviar arquivos", 15f, p.onAccent, true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(10) })
-            setOnClickListener { pickFiles(null) }
+            addView(ui.text("Enviar", 15f, p.onAccent, true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(10) })
+            setOnClickListener { chooseWhatToSend() }
         }
         root.addView(fab, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, ui.dp(16), ui.dp(16)) })
 
         badge = ui.versionBadge(insets, Gravity.BOTTOM or Gravity.START)
         root.addView(badge)
 
-        sendPanel = SendPanel(ui, engine, onSent = ::sent, onPairFirst = {
-            closeSheet()
-            openAddRemote()
-        })
+        sendPanel = SendPanel(
+            ui, engine, onSent = ::sent,
+            onPairFirst = {
+                closeSheet()
+                openAddRemote()
+            },
+            onAddFiles = { pickFiles(null, add = true) },
+            onAddFolder = { pickFolder(null, add = true) },
+        )
 
         root.setOnApplyWindowInsetsListener { _, w ->
             insets = Edge.rect(w)
@@ -247,6 +257,8 @@ class MainActivity : Activity(), RowActions {
         }
         snap = s
         showStatus(s)
+        ui.setIfChanged(folderLine, "Recebe em ${s.folder}")
+        ui.visible(folderLine, s.running)
         updateGrid(s)
         ui.visible(tsText, s.tailscale != TailscaleStatus.OK)
         ui.setIfChanged(tsText, tailscaleText(s.tailscale))
@@ -265,7 +277,7 @@ class MainActivity : Activity(), RowActions {
             s.starting -> sb.append("Iniciando…")
             !s.running -> sb.append("Serviço parado")
             else -> {
-                sb.append("● Visível como ${s.settings.deviceName} · porta $DEFAULT_PORT")
+                sb.append("● Visível como ${s.settings.deviceName} · porta ${s.port}")
                 sb.setSpan(ForegroundColorSpan(ui.p.ok), 0, 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
@@ -313,8 +325,24 @@ class MainActivity : Activity(), RowActions {
     // ───────────── Enviar ─────────────
 
     /** `target`: aparelho que já recebe o envio (toque no cartão); `null` abre a folha "Enviar para…". */
-    private fun pickFiles(target: String?) {
+    /** Botão flutuante: pergunta se vai enviar arquivos ou uma pasta (a pasta também vai para vários aparelhos). */
+    private fun chooseWhatToSend() {
+        var layer: Overlay.Layer? = null
+        val close = { layer?.let { overlay.close(it) }; Unit }
+        val box = ui.vbox().apply {
+            background = ui.sheetShape()
+            setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(12))
+        }
+        box.addView(ui.text("O que enviar?", 18f, bold = true))
+        box.addView(ui.gap(8))
+        box.addView(ui.menuRow(Icon.SEND, "Arquivos") { close(); pickFiles(null) }, ui.lp(top = 4))
+        box.addView(ui.menuRow(Icon.FOLDER, "Pasta") { close(); pickFolder(null) }, ui.lp(top = 4))
+        layer = overlay.sheet(box) { close() }
+    }
+
+    private fun pickFiles(target: String?, add: Boolean = false) {
         pickTarget = target
+        addingToSheet = add
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
@@ -326,8 +354,9 @@ class MainActivity : Activity(), RowActions {
         }
     }
 
-    private fun pickFolder(target: String?) {
+    private fun pickFolder(target: String?, add: Boolean = false) {
         pickTarget = target
+        addingToSheet = add
         try {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE_SEND)
         } catch (_: Exception) {
@@ -339,6 +368,8 @@ class MainActivity : Activity(), RowActions {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        val adding = addingToSheet
+        addingToSheet = false
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
             REQ_FILES -> {
@@ -347,12 +378,12 @@ class MainActivity : Activity(), RowActions {
                 if (uris.isEmpty()) data.data?.let { uris.add(it) }
                 if (uris.isNotEmpty()) {
                     NodeService.keepGrants(this, uris)
-                    deliver(Staged(uris), pickTarget)
+                    if (adding && sheetLayer != null) sendPanel.add(uris, null) else deliver(Staged(uris), pickTarget)
                 }
             }
             REQ_TREE_SEND -> data.data?.let {
                 NodeService.keepGrants(this, listOf(it))
-                deliver(Staged(emptyList(), tree = it), pickTarget)
+                if (adding && sheetLayer != null) sendPanel.add(emptyList(), it) else deliver(Staged(emptyList(), listOf(it)), pickTarget)
             }
             REQ_TREE_SETTINGS -> data.data?.let {
                 persist(it, true)
@@ -388,10 +419,20 @@ class MainActivity : Activity(), RowActions {
         }
         val top = ui.hbox()
         top.addView(ui.text("Enviar para…", 18f, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(ui.iconButton(Icon.CLOSE, "Fechar", ui.p.muted) { closeSheet() })
+        top.addView(ui.iconButton(Icon.CLOSE, "Fechar", ui.p.muted) { askCloseSheet() })
         box.addView(top)
         box.addView(sendPanel.view, ui.lp(top = 4))
-        sheetLayer = overlay.sheet(ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_NEVER; addView(box) }) { closeSheet() }
+        box.addView(ui.button("Cancelar", Ui.Kind.GHOST) { closeSheet() }, ui.lp(top = 4))
+        sheetLayer = overlay.sheet(ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_NEVER; addView(box) }) { askCloseSheet() }
+    }
+
+    /** Fora, X e Voltar: com itens escolhidos, pergunta antes de descartar. "Cancelar" descarta direto. */
+    private fun askCloseSheet() {
+        if (sendPanel.hasItems) {
+            confirmDiscard("Descartar os itens?", "Os itens escolhidos para enviar serão tirados da lista.", "Continuar") { closeSheet() }
+        } else {
+            closeSheet()
+        }
     }
 
     private fun closeSheet() {
@@ -440,10 +481,15 @@ class MainActivity : Activity(), RowActions {
             ui.menuRow(icon, label, color) { close(); run() },
             ui.lp(top = 4),
         )
+        // Offline: cinza e sem ação, como o toque no cartão.
+        fun sendItem(icon: Icon, label: String, run: () -> Unit) {
+            if (p.online) return item(icon, label, run = run)
+            box.addView(ui.menuRow(icon, "$label · Fora da rede", ui.p.muted) { ui.toast("${p.name} está fora da rede") }, ui.lp(top = 4))
+        }
         box.addView(ui.gap(8))
-        item(Icon.SEND, "Enviar arquivos") { pickFiles(p.id) }
-        item(Icon.FOLDER, "Enviar pasta") { pickFolder(p.id) }
-        if (p.online) item(Icon.LAPTOP, "Pastas do PC") { openBrowse(p) }
+        sendItem(Icon.SEND, "Enviar arquivos") { pickFiles(p.id) }
+        sendItem(Icon.FOLDER, "Enviar pasta") { pickFolder(p.id) }
+        if (showsPcFolders(p)) item(Icon.LAPTOP, "Pastas do PC") { openBrowse(p) }
         item(null, "Renomear") { openRename(p) }
         // Interruptor: ligado grava true, desligado grava false; sem regra própria mostra o valor da regra geral.
         val effective = p.autoAccept ?: (snap?.settings?.autoAccept ?: false)
@@ -491,13 +537,18 @@ class MainActivity : Activity(), RowActions {
     }
 
     /** "Descartar alterações?" para qualquer camada com campos editados. */
-    private fun confirmDiscard(onDiscard: () -> Unit) {
+    private fun confirmDiscard(
+        title: String = "Descartar alterações?",
+        message: String = "O que você mudou ainda não foi salvo.",
+        keep: String = "Continuar editando",
+        onDiscard: () -> Unit,
+    ) {
         var layer: Overlay.Layer? = null
         val close = { layer?.let { overlay.close(it) }; Unit }
-        val box = modalBox("Descartar alterações?")
-        box.addView(ui.muted("O que você mudou ainda não foi salvo.", 14f))
+        val box = modalBox(title)
+        box.addView(ui.muted(message, 14f))
         val row = ui.hbox().apply { gravity = Gravity.END }
-        row.addView(ui.button("Continuar editando", Ui.Kind.GHOST) { close() })
+        row.addView(ui.button(keep, Ui.Kind.GHOST) { close() })
         row.addView(ui.button("Descartar", Ui.Kind.DANGER) { close(); onDiscard() }, ui.lp(w = -2).apply { marginStart = ui.dp(8) })
         box.addView(row, ui.lp(top = 16))
         layer = overlay.modal(box) { close() }
