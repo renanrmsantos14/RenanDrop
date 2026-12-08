@@ -998,7 +998,53 @@ impl RecvTransfer {
 }
 
 fn set_mtime(f: &File, ms: i64) {
-    if ms > 0 {
-        let _ = f.set_modified(std::time::UNIX_EPOCH + Duration::from_millis(ms as u64));
+    if let Some(t) = mtime_from_ms(ms) {
+        let _ = f.set_modified(t);
+    }
+}
+
+/// Acima disso (por volta do ano 5138) o valor não está em milissegundos.
+const MAX_PLAUSIBLE_MS: u64 = 100_000_000_000_000;
+
+/// Data de modificação vinda do remetente (ms desde 1970) como `SystemTime`.
+/// Alguns provedores do Android entregam microssegundos: o valor é reduzido para ms.
+/// Data impossível vira `None` (o arquivo fica com a data de agora) em vez de derrubar o app.
+fn mtime_from_ms(ms: i64) -> Option<std::time::SystemTime> {
+    if ms <= 0 {
+        return None;
+    }
+    let mut ms = ms as u64;
+    if ms > MAX_PLAUSIBLE_MS {
+        ms /= 1000;
+    }
+    if ms > MAX_PLAUSIBLE_MS {
+        return None;
+    }
+    std::time::UNIX_EPOCH.checked_add(Duration::from_millis(ms))
+}
+
+#[cfg(test)]
+mod mtime_tests {
+    use super::mtime_from_ms;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn milissegundos_passam_direto() {
+        let ms = 1_796_729_306_633;
+        assert_eq!(mtime_from_ms(ms), Some(UNIX_EPOCH + Duration::from_millis(ms as u64)));
+    }
+
+    #[test]
+    fn microssegundos_viram_milissegundos() {
+        // Valor real mandado pelo Poco X5 Pro para um print compartilhado do Gmail.
+        let us = 1_796_729_306_633_000;
+        assert_eq!(mtime_from_ms(us), Some(UNIX_EPOCH + Duration::from_millis(1_796_729_306_633)));
+    }
+
+    #[test]
+    fn valor_impossivel_ou_vazio_e_ignorado() {
+        assert_eq!(mtime_from_ms(0), None);
+        assert_eq!(mtime_from_ms(-5), None);
+        assert_eq!(mtime_from_ms(i64::MAX), None);
     }
 }

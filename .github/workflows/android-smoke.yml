@@ -52,7 +52,7 @@ jobs:
       - name: Build debug e release
         working-directory: android
         run: |
-          ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
           bt="${ANDROID_HOME}/build-tools/35.0.0"
           keytool -genkeypair -keystore smoke.jks -storepass android -keypass android -alias smoke \
             -keyalg RSA -keysize 2048 -validity 1 -dname CN=smoke
