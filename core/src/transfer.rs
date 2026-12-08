@@ -394,6 +394,7 @@ pub fn send_on(
             }
             send_msg(&mut w0, &Msg::Done).map_err(io_err)?;
             let t0 = Instant::now();
+            log::info!("envio: todos os segmentos confirmados, Done enviado");
             while !sh.complete.load(SeqCst) && !sh.is_failed.load(SeqCst) {
                 if t0.elapsed() > Duration::from_secs(120) {
                     return Err(SendError::Io("o destino não confirmou o fim".into()));
@@ -405,6 +406,9 @@ pub fn send_on(
             }
             Ok(())
         })();
+        // Diagnóstico do fim do envio: no Windows a gaveta às vezes demora a saber que terminou.
+        let closing = Instant::now();
+        log::info!("envio: destino respondeu (ok={})", outcome.is_ok());
         sh.finished.store(true, SeqCst);
         for s in sh.socks.lock().unwrap().iter() {
             let _ = s.shutdown(Shutdown::Both);
@@ -414,6 +418,10 @@ pub fn send_on(
         for h in readers {
             let _ = h.join();
         }
+        log::info!(
+            "envio: pistas encerradas em {} ms",
+            closing.elapsed().as_millis()
+        );
         outcome
     });
     let _ = watcher.join();
