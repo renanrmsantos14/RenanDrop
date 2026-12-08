@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
     WindowEvent,
@@ -822,7 +822,19 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         ))?)
         .tooltip("RenanDrop")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        // Clique esquerdo abre a janela; o menu fica no clique direito. No Linux
+        // (AppIndicator) o ícone não recebe clique e o menu continua sendo o caminho.
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
+                show_window(tray.app_handle());
+            }
+        })
         .on_menu_event(|app, e| match e.id().as_ref() {
             "open" => show_window(app),
             "folder" => {
