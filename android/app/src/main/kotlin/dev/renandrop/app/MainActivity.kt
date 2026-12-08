@@ -158,8 +158,7 @@ class MainActivity : Activity(), RowActions {
 
         // Cabeçalho: nome, "Visível como", Ajustes
         val header = ui.hbox().apply { setPadding(ui.dp(20), ui.dp(12), ui.dp(8), ui.dp(4)) }
-        // O nome longo é que encolhe; a etiqueta de aviso aparece inteira.
-        status = chip(ui.p.muted).apply { maxWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt() }
+        status = chip(ui.p.muted)
         tsChip = chip(ui.p.warn, ui.shape((ui.p.warn and 0x00FFFFFF) or 0x29000000, 99f)).apply {
             text = "Só rede local"
             ellipsize = null
@@ -167,7 +166,8 @@ class MainActivity : Activity(), RowActions {
             visibility = View.GONE
         }
         val chips = ui.hbox().apply {
-            addView(status)
+            // Peso só no status: se faltar espaço, o nome é que encolhe e o aviso aparece inteiro.
+            addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(tsChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(6) })
         }
         val titles = ui.vbox().apply {
