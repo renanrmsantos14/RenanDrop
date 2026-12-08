@@ -541,6 +541,13 @@ class Engine(private val app: Context) {
         main.post(done)
     }
 
+    /** Troca o histórico por `list` (a mais recente primeiro). Só as provas de tela em build de depuração chamam. */
+    fun seedHistory(list: List<HistoryEntry>) = io.execute {
+        history.clear()
+        list.asReversed().forEach { history.add(it) }
+        publishSoon()
+    }
+
     // ───────────── Publicação ─────────────
 
     fun addListener(l: (Snapshot) -> Unit) {

@@ -21,28 +21,9 @@ interface RowActions {
     fun sendTo(p: PeerRow)
     fun cancel(t: TransferInfo)
     fun retry(t: TransferInfo)
+    fun sendAgain(e: HistoryEntry)
     fun open(e: HistoryEntry)
     fun showFolder(e: HistoryEntry)
-}
-
-/** O que aparece em "Recentes": envio ou recebimento em andamento (ou que falhou e pode repetir) e o histórico. */
-sealed interface Recent {
-    val key: String
-
-    data class Live(val t: TransferInfo) : Recent {
-        override val key get() = "t:${t.id}"
-    }
-
-    data class Past(val e: HistoryEntry) : Recent {
-        override val key get() = "h:${e.id}"
-    }
-}
-
-/** Monta a lista "Recentes": em andamento no topo, depois o histórico (sem repetir o que já está nos dois). */
-fun recentItems(s: Snapshot): List<Recent> {
-    val live = s.transfers.filter { !it.finished || (it.direction == Direction.SEND && it.state != TransferState.DONE) }
-    val shownIds = live.map { "${it.id}-${it.startedMs}" }.toSet()
-    return live.map { Recent.Live(it) } + s.history.filter { it.id !in shownIds }.map { Recent.Past(it) }
 }
 
 /** Estado de um aparelho no cartão: "Pronto", "Fora da rede", "Enviando 42%" ou "Toque para parear". */
@@ -157,93 +138,170 @@ fun Ui.addDeviceCard(onClick: () -> Unit): View = FrameLayout(ctx).apply {
     setOnClickListener { onClick() }
 }
 
-/** Linha de "Recentes": em andamento (barra, %, Cancelar), falha de envio (Tentar de novo) ou histórico (Abrir, Mostrar). */
-class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<Recent>(ui.card(0).apply { layoutParams = ui.lp(top = 8) }) {
-    private val iconBox = FrameLayout(ui.ctx)
-    private val title = ui.text("", 15f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+/** Cabeçalho de dia em "Recentes": "HOJE", "ONTEM" ou a data. */
+class DayRowView(private val ui: Ui) : RowView<Recent>(
+    ui.text("", 12f, ui.p.muted, true).apply {
+        letterSpacing = 0.06f
+        setPadding(ui.dp(4), ui.dp(14), 0, 0)
+    },
+) {
+    override fun bind(item: Recent) {
+        if (item is Recent.Day) ui.setIfChanged(view as android.widget.TextView, item.label.uppercase())
+    }
+}
+
+/**
+ * Cartão de "Recentes" em dois andares. Em cima: ícone do tipo (ou a miniatura do arquivo recebido), nome e a linha de sentido ("Recebido de…"). Embaixo, em
+ * linha própria, o que dá para fazer: Cancelar, Abrir, Ver na pasta, Tentar de novo, Enviar de novo e Detalhes.
+ */
+class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<Recent>(ui.vbox().apply { layoutParams = ui.lp(top = 8) }) {
+    private val badgeBox = FrameLayout(ui.ctx)
+    private val thumb = android.widget.ImageView(ui.ctx).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+    private var kind: FileKind? = null
+    private var thumbUri: String? = null
+    private val title = ui.text("", 15f, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+    private val line = ui.muted("", 13f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
     private val bar = ProgressBarView(ui.ctx, ui)
-    private val line = ui.muted("", 12f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-    private val error = ui.text("", 12f, ui.p.bad)
-    private val actions = ui.hbox().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+    private val reason = ui.text("", 13f)
+    private val details = ui.muted("", 12f).apply { setTextIsSelectable(true) }
+    private val actions = ui.hbox()
     private var item: Recent? = null
     private var shown: String? = null
-    private var iconDir: Direction? = null
+    private var expanded = false
 
     init {
         val box = view as LinearLayout
-        val row = ui.hbox().apply { setPadding(ui.dp(14), ui.dp(8), ui.dp(6), ui.dp(8)) }
-        row.addView(iconBox, LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)))
+        badgeBox.background = ui.shape(ui.p.accentSoft, 10f)
+        badgeBox.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        // A miniatura segue os cantos redondos do fundo.
+        badgeBox.clipToOutline = true
+        badgeBox.addView(thumb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val top = ui.hbox().apply { gravity = Gravity.TOP }
+        top.addView(badgeBox, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
         val col = ui.vbox().apply {
             addView(title)
-            addView(bar, ui.lp(top = 6))
             addView(line, ui.lp(top = 4))
-            addView(error, ui.lp(top = 4))
+            addView(bar, ui.lp(top = 8))
+            addView(reason, ui.lp(top = 6))
+            addView(details, ui.lp(top = 6))
         }
-        row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12); marginEnd = ui.dp(4) })
-        row.addView(actions)
-        box.addView(row)
+        top.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12) })
+        box.addView(top)
+        box.addView(actions, ui.lp(top = 4))
     }
 
     override fun bind(item: Recent) {
+        // Os snapshots chegam várias vezes por segundo durante uma transferência; cartão que não mudou não refaz nada.
+        if (item == this.item) return
         this.item = item
+        var fail: Failure? = null
+        var err: String? = null
+        var note: String? = null
         val key: String
         when (item) {
+            is Recent.Day -> return
             is Recent.Live -> {
                 val t = item.t
-                setIcon(t.direction)
+                setBadge(fileKind(t.summary, t.files), null)
                 ui.setIfChanged(title, t.summary)
                 val live = !t.finished
                 ui.visible(bar, live)
                 bar.percent = percentOf(t)
-                val parts = buildList {
-                    add("${if (t.direction == Direction.SEND) "Para" else "De"} ${t.peerName}")
-                    add(stateLabel(t))
-                    if (live && t.total > 0) add("${percentOf(t)}%")
-                    if (live && t.speed > 0) add(Format.speed(t.speed))
-                    if (!live && t.total > 0) add(Format.bytes(t.total))
+                if (live) {
+                    ui.setIfChanged(line, liveLine(t))
+                    note = t.error
+                    key = "cancel"
+                } else {
+                    fail = failureOf(t.direction, t.peerName, t.state, t.error)
+                    ui.setIfChanged(line, fail.title)
+                    if (t.state == TransferState.FAILED) err = t.error
+                    key = "retry"
                 }
-                ui.setIfChanged(line, parts.joinToString(" · "))
-                line.setTextColor(ui.p.muted)
-                ui.setIfChanged(error, t.error ?: "")
-                ui.visible(error, !t.error.isNullOrEmpty())
-                key = if (live) "cancel" else "retry"
             }
             is Recent.Past -> {
                 val e = item.e
-                setIcon(e.dir)
+                setBadge(fileKind(e.summary, e.files, e.saved?.openMime), e.saved?.openUri)
                 ui.setIfChanged(title, e.summary)
                 ui.visible(bar, false)
-                val where = e.saved?.where?.let { " · $it" } ?: ""
-                val state = if (e.state == TransferState.DONE) "" else " · ${stateLabel(e.state)}"
-                ui.setIfChanged(line, "${if (e.dir == Direction.SEND) "Para" else "De"} ${e.peer} · ${Format.bytes(e.bytes)} · ${Format.shortDate(e.ts)}$state$where")
-                line.setTextColor(if (e.state == TransferState.DONE) ui.p.muted else ui.p.bad)
-                ui.setIfChanged(error, e.error ?: "")
-                ui.visible(error, !e.error.isNullOrEmpty())
-                val received = e.dir == Direction.RECV && e.state == TransferState.DONE && e.saved != null
-                key = if (received) (if (e.saved?.openUri != null) "open+show" else "show") else "none"
+                if (e.state == TransferState.DONE) {
+                    ui.setIfChanged(line, pastLine(e, item.times))
+                    val received = e.dir == Direction.RECV && e.saved != null
+                    key = if (received) (if (e.saved?.openUri != null) "open+show" else "show") else "none"
+                } else {
+                    fail = failureOf(e.dir, e.peer, e.state, e.error)
+                    ui.setIfChanged(line, "${fail.title} · ${Format.time(e.ts)}")
+                    if (e.state == TransferState.FAILED) err = e.error
+                    key = if (e.dir == Direction.SEND) "again" else "none"
+                }
             }
         }
-        if (key != shown) {
-            shown = key
-            actions.removeAllViews()
-            fun txt(label: String, desc: String, run: () -> Unit) = actions.addView(ui.button(label, Ui.Kind.TEXT, run).apply { contentDescription = desc })
-            when (key) {
-                "cancel" -> txt("Cancelar", "Cancelar transferência") { (this.item as? Recent.Live)?.let { act.cancel(it.t) } }
-                "retry" -> txt("Tentar de novo", "Tentar o envio de novo") { (this.item as? Recent.Live)?.let { act.retry(it.t) } }
-                "open+show" -> {
-                    txt("Abrir", "Abrir arquivo") { (this.item as? Recent.Past)?.let { act.open(it.e) } }
-                    txt("Mostrar", "Mostrar na pasta") { (this.item as? Recent.Past)?.let { act.showFolder(it.e) } }
-                }
-                "show" -> txt("Mostrar", "Mostrar na pasta") { (this.item as? Recent.Past)?.let { act.showFolder(it.e) } }
-            }
-            ui.visible(actions, key != "none")
+        line.setTextColor(if (fail != null) ui.p.bad else ui.p.muted)
+        val text = fail?.reason ?: note.orEmpty()
+        ui.setIfChanged(reason, text)
+        reason.setTextColor(if (fail != null) ui.p.text else ui.p.muted)
+        ui.visible(reason, text.isNotEmpty())
+        val hasDetails = !err.isNullOrBlank()
+        ui.setIfChanged(details, err.orEmpty())
+        if (!hasDetails) expanded = false
+        ui.visible(details, expanded)
+        val full = "$key|$hasDetails|${fail != null}"
+        if (full != shown) {
+            shown = full
+            buildActions(key, hasDetails)
+            // Falha: contorno avermelhado, para achar de relance o que não chegou.
+            view.background = ui.shape(ui.p.surface, 14f, if (fail != null) (ui.p.bad and 0x00FFFFFF) or (0x99 shl 24) else ui.p.border)
         }
     }
 
-    private fun setIcon(d: Direction) {
-        if (iconDir == d) return
-        iconDir = d
-        iconBox.removeAllViews()
-        iconBox.addView(ui.icon(if (d == Direction.SEND) Icon.UP else Icon.DOWN, ui.p.muted, 24), FrameLayout.LayoutParams(ui.dp(24), ui.dp(24)))
+    private fun buildActions(key: String, hasDetails: Boolean) {
+        actions.removeAllViews()
+        fun pill(label: String, primary: Boolean = false, run: () -> Unit) =
+            actions.addView(ui.pill(label, primary, run), ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
+        fun live() = (item as? Recent.Live)?.t
+        fun past() = (item as? Recent.Past)?.e
+        when (key) {
+            "cancel" -> pill("Cancelar") { live()?.let { act.cancel(it) } }
+            "retry" -> pill("Tentar de novo", true) { live()?.let { act.retry(it) } }
+            "again" -> pill("Enviar de novo", true) { past()?.let { act.sendAgain(it) } }
+            "open+show" -> {
+                pill("Abrir") { past()?.let { act.open(it) } }
+                pill("Ver na pasta") { past()?.let { act.showFolder(it) } }
+            }
+            "show" -> pill("Ver na pasta") { past()?.let { act.showFolder(it) } }
+        }
+        if (hasDetails) {
+            val more = ui.button("", Ui.Kind.TEXT) {}.apply { setPadding(ui.dp(8), 0, ui.dp(8), 0) }
+            fun label() { more.text = if (expanded) "Ocultar detalhes" else "Detalhes" }
+            more.setOnClickListener {
+                expanded = !expanded
+                ui.visible(details, expanded)
+                label()
+            }
+            label()
+            actions.addView(more)
+        }
+        val any = actions.childCount > 0
+        ui.visible(actions, any)
+        // Os botões têm 48 dp de alvo e 36 dp à vista: sobram 6 dp embaixo, que entram na conta da margem.
+        view.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(if (any) 6 else 14))
+    }
+
+    /** Ícone do tipo; por cima dele, a miniatura do arquivo recebido quando o sistema tem uma. */
+    private fun setBadge(kind: FileKind, uri: String?) {
+        if (kind != this.kind) {
+            this.kind = kind
+            if (badgeBox.childCount > 1) badgeBox.removeViewAt(0)
+            badgeBox.addView(ui.icon(kind.icon, ui.p.accent, 22), 0, FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER))
+        }
+        if (uri == thumbUri) return
+        thumbUri = uri
+        thumb.setImageBitmap(null)
+        ui.visible(thumb, false)
+        if (uri != null) ui.thumbs.load(uri) {
+            if (thumbUri == uri) {
+                thumb.setImageBitmap(it)
+                ui.visible(thumb, true)
+            }
+        }
     }
 }

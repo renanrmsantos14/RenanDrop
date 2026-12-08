@@ -1,6 +1,7 @@
 name: Android smoke
 
 # Abre o app num emulador (debug e release) e guarda o logcat. Serve para pegar a pilha de um crash na abertura.
+# Depois tira os prints da tela principal, de Recentes e de Ajustes (claro e escuro) para o artefato.
 on:
   push:
     branches: [main, "claude/**"]
@@ -8,11 +9,15 @@ on:
       - "android/**"
       - ".github/workflows/android-smoke.yml"
       - "scripts/android-smoke.sh"
+      - "scripts/android-prints.sh"
+      - "scripts/android-tap.sh"
   pull_request:
     paths:
       - "android/**"
       - ".github/workflows/android-smoke.yml"
       - "scripts/android-smoke.sh"
+      - "scripts/android-prints.sh"
+      - "scripts/android-tap.sh"
   workflow_dispatch:
 
 permissions:
@@ -68,21 +73,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             bash scripts/android-smoke.sh
-            # Sem isto o print sai coberto pelo pedido de notificação ou de bateria.
-            adb shell pm grant dev.renandrop.app android.permission.POST_NOTIFICATIONS || true
-            adb shell dumpsys deviceidle whitelist +dev.renandrop.app || true
-            adb shell am start -W -S -n dev.renandrop.app/.MainActivity
-            sleep 8
-            adb exec-out screencap -p > smoke/main.png
-            adb shell cmd uimode night yes
-            adb shell am start -W -S -n dev.renandrop.app/.MainActivity
-            sleep 8
-            adb exec-out screencap -p > smoke/main-escuro.png
-            # Gaveta de Ajustes: nada da tela de trás (o FAB) pode aparecer por cima.
-            bash scripts/android-tap.sh Ajustes
-            sleep 3
-            adb exec-out screencap -p > smoke/ajustes-escuro.png
-            adb shell cmd uimode night no
+            bash scripts/android-prints.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:
