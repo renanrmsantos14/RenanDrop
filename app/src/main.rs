@@ -499,22 +499,38 @@ fn show_window(app: &AppHandle) {
             let a = app.clone();
             w.on_window_event(move |e| {
                 if let WindowEvent::DragDrop(d) = e {
+                    // A posição vem em pixels físicos; o JS trabalha em pixels lógicos.
+                    let scale = a
+                        .get_webview_window("main")
+                        .and_then(|w| w.scale_factor().ok())
+                        .filter(|s| *s > 0.0)
+                        .unwrap_or(1.0);
+                    let at = |p: &tauri::PhysicalPosition<f64>| (p.x / scale, p.y / scale);
                     let (over, ev) = match d {
-                        DragDropEvent::Enter { .. } | DragDropEvent::Over { .. } => {
-                            (true, serde_json::json!({"type":"drag","over":true}))
+                        DragDropEvent::Enter { position, .. }
+                        | DragDropEvent::Over { position } => {
+                            let (x, y) = at(position);
+                            (
+                                true,
+                                serde_json::json!({"type":"drag","over":true,"x":x,"y":y}),
+                            )
                         }
                         DragDropEvent::Leave => {
                             (false, serde_json::json!({"type":"drag","over":false}))
                         }
-                        DragDropEvent::Drop { paths, .. } => {
-                            (false, serde_json::json!({"type":"drop","paths":paths}))
+                        DragDropEvent::Drop { paths, position } => {
+                            let (x, y) = at(position);
+                            (
+                                false,
+                                serde_json::json!({"type":"drop","paths":paths,"x":x,"y":y}),
+                            )
                         }
                         _ => return,
                     };
-                    let is_drop = matches!(d, DragDropEvent::Drop { .. });
-                    if a.state::<App>().dragging.swap(over, Ordering::Relaxed) != over || is_drop {
-                        let _ = a.emit("rd", ev);
-                    }
+                    // Enquanto o arquivo está sobre a janela, cada movimento é emitido: o JS
+                    // descobre o cartão sob o cursor e só redesenha quando ele muda.
+                    let _ = a.state::<App>().dragging.swap(over, Ordering::Relaxed);
+                    let _ = a.emit("rd", ev);
                 }
             });
         }
