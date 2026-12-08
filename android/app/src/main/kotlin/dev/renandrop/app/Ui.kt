@@ -297,6 +297,8 @@ class Overlay(private val ui: Ui, private val root: FrameLayout) {
             isClickable = true
             setOnClickListener { onOutside() }
             alpha = 0f
+            // Acima de qualquer filho com sombra (o FAB tem elevação e furaria a camada).
+            translationZ = ui.dpf(24f)
         }
         val metrics = ui.ctx.resources.displayMetrics
         val panelW = if (sheet) minOf(ui.dp(560), metrics.widthPixels) else if (drawer) minOf(ui.dp(380), (metrics.widthPixels * 0.9f).toInt()) else minOf(ui.dp(420), metrics.widthPixels - ui.dp(32))
