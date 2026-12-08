@@ -1,13 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Avião de papel (mesmo desenho do ícone do PC, app/icons). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:pathData="M54,32L54,60M42,49L54,61L66,49M38,74L70,74"
-        android:strokeColor="#FFFFFF"
+        android:fillColor="#FFFFFF"
+        android:pathData="M78,30L28,51L48,59L56,79Z" />
+    <path
+        android:pathData="M78,30L48,59"
+        android:strokeColor="#2563EB"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="5" />
+        android:strokeWidth="4" />
 </vector>
