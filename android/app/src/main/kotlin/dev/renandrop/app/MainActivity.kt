@@ -857,7 +857,11 @@ class MainActivity : Activity(), RowActions {
         col.addView(label("Tema"), ui.lp(top = 20))
         val themeRow = ui.hbox()
         val themeButtons = ThemeMode.entries.map { m ->
-            ui.button(m.label, Ui.Kind.SECONDARY) {}.also { b -> themeRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (m != ThemeMode.AUTO) marginStart = ui.dp(6) }) }
+            ui.button(m.label, Ui.Kind.SECONDARY) {}.apply {
+                setPadding(ui.dp(4), 0, ui.dp(4), 0)
+                maxLines = 1
+                setAutoSizeTextTypeUniformWithConfiguration(11, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            }.also { b -> themeRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (m != ThemeMode.AUTO) marginStart = ui.dp(6) }) }
         }
         fun styleThemes() {
             ThemeMode.entries.forEachIndexed { i, m ->

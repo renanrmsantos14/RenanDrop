@@ -78,6 +78,10 @@ jobs:
             adb shell am start -W -S -n dev.renandrop.app/.MainActivity
             sleep 8
             adb exec-out screencap -p > smoke/main-escuro.png
+            # Gaveta de Ajustes: nada da tela de trás (o FAB) pode aparecer por cima.
+            bash scripts/android-tap.sh Ajustes
+            sleep 3
+            adb exec-out screencap -p > smoke/ajustes-escuro.png
             adb shell cmd uimode night no
       - if: always()
         uses: actions/upload-artifact@v4
