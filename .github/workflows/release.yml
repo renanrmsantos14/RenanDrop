@@ -149,11 +149,16 @@ jobs:
           (cd android && ./gradlew --no-daemon :app:assembleRelease)
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk dist/RenanDrop.apk
+          # Versão do APK (anda separada da tag, que é a do PC): o app Android lê este asset para saber se há atualização.
+          sed -n 's/^version=//p' android/version.properties > dist/RenanDrop.apk.version
+          grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' dist/RenanDrop.apk.version
       - uses: actions/upload-artifact@v4
         if: steps.ks.outputs.tem == 'true'
         with:
           name: RenanDrop.apk
-          path: dist/RenanDrop.apk
+          path: |
+            dist/RenanDrop.apk
+            dist/RenanDrop.apk.version
           if-no-files-found: error
 
   # Compila a ferramenta de assinatura em paralelo com os apps, fora do caminho crítico.
@@ -212,6 +217,7 @@ jobs:
           [ -f RenanDrop.apk ] && binarios+=(RenanDrop.apk)
           sha256sum "${binarios[@]}" > SHA256SUMS
           arquivos=("${binarios[@]}" renandrop-linux-x86_64.sig renandrop-windows-x86_64.exe.sig SHA256SUMS)
+          [ -f RenanDrop.apk ] && arquivos+=(RenanDrop.apk.version)
           gh release create "v$VERSAO" "${arquivos[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "RenanDrop $VERSAO" --generate-notes

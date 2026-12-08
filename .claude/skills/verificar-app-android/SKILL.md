@@ -21,6 +21,8 @@ Rode de `android/`. Sempre filtre a saída. `/home` costuma estar quase cheio: a
 4. **APK**: `app/build/outputs/apk/debug/app-debug.apk` (assinado com a chave debug padrão). Tamanho: `ls -l`. Manifesto: `~/Android/Sdk/build-tools/<v>/aapt2 dump badging <apk>` (pacote `dev.renandrop.app`, `versionName`, permissões).
 5. **Versão**: `scripts/build.sh android` roda `scripts/bump-version.py --android` (sobe o PATCH de `android/version.properties` com data em America/Sao_Paulo; não mexe na versão do PC) e depois `assembleDebug`. `versionName` do APK tem de bater com o arquivo. A tela mostra `v0.0.N · dd/mm/aaaa HH:mm` (BuildConfig).
 
+6. **Atualização do APK** (`Updater.kt`): `UpdaterTest` (comparação de versão, linha do `SHA256SUMS`). O release precisa trazer `RenanDrop.apk`, `RenanDrop.apk.version` e `SHA256SUMS` (`gh api repos/renanrmsantos14/renandrop/releases/latest --jq '[.assets[].name]'`).
+
 ## Release assinado
 Chave fora do repositório, por variáveis (`RENANDROP_KEYSTORE`, `RENANDROP_KEYSTORE_PASSWORD`, `RENANDROP_KEY_ALIAS`, `RENANDROP_KEY_PASSWORD`) ou `~/.config/RenanDrop-android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Sem isso o release sai sem assinatura. Nunca commitar `.jks`, senha ou `keystore.properties` (o `.gitignore` já bloqueia; confira `git status`).
 
@@ -36,3 +38,4 @@ Descoberta NSD real e MulticastLock, serviço em primeiro plano em segundo plano
 - Tela sem aparelho online: sem Tailscale o app não mostra erro (só rede local). Teste "Adicionar por nome ou IP" com `100.x.x.x`.
 - Pastas do PC: no PC ligue "Pode navegar" para o celular e libere uma pasta FICTÍCIA; no celular, ⋯ do PC › "Pastas do PC" → a pasta aparece → entrar, buscar sem acento, Voltar → Baixar um arquivo → aparece em Transferências e no `Downloads/RenanDrop` com hash igual. Revogar no PC → "Pastas do PC" mostra a recusa como instrução.
 - Prints: `adb exec-out screencap -p > /tmp/x.png`.
+- Atualização: instale um APK com versão menor que a do último release (mesma keystore) e abra o app → cartão "Versão X disponível" → Atualizar → percentual → permissão "Instalar apps desconhecidos" na 1ª vez → instalador do Android → app reabre com a versão nova no canto. Cancelar no instalador devolve o cartão.
