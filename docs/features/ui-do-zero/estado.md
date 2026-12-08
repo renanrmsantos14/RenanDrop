@@ -1,7 +1,7 @@
 # UI do zero (PC e Android)
 
 - Nível: 2 (várias telas em duas plataformas, pedido aberto)
-- Etapa: 7 de 7 Entregar
+- Etapa: 5 de 7 Construir (voltou: Renan achou a tela vazia do Android feia)
 - Próximo passo: QA do Renan no PC e no celular, depois merge · com Renan
 - Branch e PR: t3/refazer-ui-do-zero · https://github.com/renanrmsantos14/RenanDrop/pull/20
 - Protótipo: A · Aparelhos em destaque (`prints/proto-A.png`); B e C descartadas. Referências: LocalSend, Packet, Warp (Flathub)
@@ -19,6 +19,7 @@
 | 08/12/2026 | Protótipo A: aparelhos em destaque, arrastar até o aparelho, lista Recentes | Resolve fluxo confuso e informação espalhada | Renan |
 | 08/12/2026 | Cortes aprovados: botão Procurar de novo, abas Transferências/Histórico (viram Recentes), aceite por aparelho vira interruptor | Card de cortes | Renan |
 | 08/12/2026 | Ficam: conexões paralelas nas Configurações e porta no cabeçalho | Cortes 4 e 5 não aprovados | Renan |
+| 08/12/2026 | Tela principal: direção "Radar central" (vazia com ilustração + 1 botão; porta e Tailscale em etiquetas; Recentes só com itens; pasta só nos Ajustes), no Android e no PC | Print do emulador: excesso de subtítulos, pouco elemento, desorganizado | Renan |
 
 ## Antes
 - PC: `docs/features/app-completo/prints/` (1 a 17) e `docs/features/borda-da-tela/prints/`; Android: `docs/features/puxar-do-pc/prints/`.
