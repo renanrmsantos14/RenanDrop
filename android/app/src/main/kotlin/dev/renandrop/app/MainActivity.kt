@@ -982,6 +982,24 @@ class MainActivity : Activity(), RowActions {
             }
         }
 
+        // Atualização: o app já procura ao abrir; aqui a pessoa pede na hora e vê a resposta.
+        fun updateText(found: Boolean?) = when (found) {
+            true -> (Updater.state as? Updater.State.Available)?.let { "Versão ${it.version} disponível. Toque para atualizar." } ?: "Atualização em andamento."
+            false -> "Você já tem a versão mais recente."
+            null -> "Não foi possível verificar. Confira a internet e tente de novo."
+        }
+        val idle = Updater.state is Updater.State.Idle
+        lateinit var updateSub: TextView
+        updateSub = row(group("Sobre"), "Verificar atualizações", if (idle) "Versão instalada: ${BuildConfig.VERSION_NAME}" else updateText(true), null) {
+            if (Updater.state is Updater.State.Available) {
+                closeIt()
+                startUpdate()
+            } else {
+                ui.setIfChanged(updateSub, "Procurando…")
+                Updater.check(force = true) { ui.setIfChanged(updateSub, updateText(it)) }
+            }
+        }
+
         // A versão da tela principal fica coberta por esta página.
         col.addView(
             ui.muted(Format.buildLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILT_AT), 11f).apply { gravity = Gravity.CENTER; alpha = 0.8f },

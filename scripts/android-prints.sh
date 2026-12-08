@@ -57,3 +57,17 @@ if bash scripts/android-tap.sh "Foto da praia.jpg"; then
 else
   echo "Foto da praia.jpg fora da tela: sem print do toque"
 fi
+
+# "Verificar atualizações" nos Ajustes responde na própria linha.
+adb shell am start -W -S -n "$pkg/.MainActivity"
+sleep 6
+bash scripts/android-tap.sh Ajustes
+sleep 2
+scroll_down
+sleep 1
+scroll_down
+if bash scripts/android-tap.sh "Verificar atualizações"; then
+  shot "ajustes-atualizacao" 8
+else
+  echo "Verificar atualizações fora da tela: sem print"
+fi
