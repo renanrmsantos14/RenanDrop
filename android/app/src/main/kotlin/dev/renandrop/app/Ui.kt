@@ -31,7 +31,7 @@ import android.widget.Toast
 /** Paleta, medidas e peças de interface (Views simples, sem AndroidX). */
 class Ui(val ctx: Context, val p: Palette) {
     private val density = ctx.resources.displayMetrics.density
-    val thumbs by lazy { Thumbs(ctx.applicationContext, dp(88)) }
+    val thumbs: Thumbs get() = Thumbs.of(ctx, dp(88))
 
     fun dp(v: Int): Int = (v * density + 0.5f).toInt()
     fun dpf(v: Float): Float = v * density
@@ -278,11 +278,18 @@ class ProgressBarView(ctx: Context, private val ui: Ui) : View(ctx) {
  * Miniaturas dos arquivos recebidos (foto, vídeo, PDF: o que o sistema souber desenhar). Carrega fora da thread
  * principal e guarda em memória; o que não tem miniatura fica só com o ícone do tipo.
  */
-class Thumbs(private val ctx: Context, private val px: Int) {
+class Thumbs private constructor(private val ctx: Context, private val px: Int) {
     private val cache = android.util.LruCache<String, android.graphics.Bitmap>(48)
     private val missing = HashSet<String>()
-    private val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val pool = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "thumbs").apply { isDaemon = true } }
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    companion object {
+        private var one: Thumbs? = null
+
+        /** Uma só por processo (a tela é recriada a cada troca de tema); só a thread principal chama. */
+        fun of(ctx: Context, px: Int): Thumbs = one ?: Thumbs(ctx.applicationContext, px).also { one = it }
+    }
 
     /** Chama `done` na thread principal, e só quando há miniatura. */
     fun load(uri: String, done: (android.graphics.Bitmap) -> Unit) {
