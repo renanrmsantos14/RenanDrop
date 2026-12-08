@@ -341,7 +341,17 @@ def run_drag_async(shots, recv, src, app_log):
             time.sleep(0.2)
         time.sleep(0.3)
         shots.shot("5-entregue")
-        check("cenário 2: gaveta soube do fim do envio (log)", "envio terminou (done)" in open(app_log, encoding="utf-8").read())
+        knew = "envio terminou (done)" in open(app_log, encoding="utf-8").read()
+        late = ""
+        if not knew:
+            # Diagnóstico: mede quanto a gaveta demora além do limite, sem afrouxar o check.
+            t0, end = time.time(), time.time() + 200
+            while time.time() < end and "envio terminou" not in open(app_log, encoding="utf-8").read():
+                time.sleep(0.5)
+            said = "envio terminou" in open(app_log, encoding="utf-8").read()
+            late = f"soube {10 + time.time() - t0:.0f} s depois do receptor" if said else "não soube em 210 s"
+            shots.shot("5b-atrasado")
+        check("cenário 2: gaveta soube do fim do envio (log)", knew, late)
     check("cenário 2: 'Confirme no ...' (offer chegou ao receptor)", offered)
     check("cenário 2: receptor concluiu (done)", bool(finished) and finished.get("state") == "done", json.dumps(finished)[:200] if finished else "sem fim")
     if p.poll() is None:
