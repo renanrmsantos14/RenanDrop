@@ -9,25 +9,43 @@ const STATES = {
   cancelled: "Cancelado", declined: "Recusado",
 };
 const TAILSCALE = {
-  ok: "Tailscale conectado: aparelhos fora de casa aparecem aqui.",
+  ok: "",
   missing: "Tailscale não encontrado: o app funciona só na rede local.",
   disconnected: "Tailscale desconectado: só a rede local por enquanto.",
   off: "Tailscale desligado nas configurações.",
 };
+const HISTORY_SHOWN = 30; // acima disso o histórico mostra "Mostrar tudo (N)"
 
 const S = {
   snap: null,
-  tab: "peers",
-  staged: [],
+  staged: [], // itens do painel "Enviar para…"
   targets: new Set(),
-  menu: null,
+  menu: null, // { id, x, y, alignRight } do aparelho; ou { kind: "send", x, y, alignRight }
+  dropId: null, // cartão sob o arraste (sobrevive ao redesenho da grade)
+  showAll: false, // histórico completo em Recentes
   drawer: null, // { draft, saving }
   modals: [], // { key, node, onOutside }
 };
 
+/* ---------- ícones ---------- */
+const ICONS = {
+  laptop: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v13M6 13l6 6 6-6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+};
+function icon(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  s.innerHTML = ICONS[name];
+  return s;
+}
+
 /* ---------- utilidades ---------- */
 const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
-const initial = (n) => (n || "?").trim().charAt(0).toUpperCase();
 
 function fmtShort(ms) {
   return new Intl.DateTimeFormat("pt-BR", { timeZone: SP, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms)).replace(",", "");
@@ -48,7 +66,7 @@ async function call(cmd, args) {
 }
 /** Reconstrói um container mantendo o foco no mesmo controle (por posição). */
 function keepFocus(box, redraw) {
-  const items = () => [...box.querySelectorAll("input, button, select")];
+  const items = () => [...box.querySelectorAll("input, button, select, [tabindex='0']")];
   const idx = box.contains(document.activeElement) ? items().indexOf(document.activeElement) : -1;
   redraw();
   if (idx >= 0) items()[idx]?.focus();
@@ -71,13 +89,14 @@ async function load() {
   applyTheme(snap.settings.theme);
   markUpdate();
   showVersion(snap.version);
-  for (const ev of snap.pending) openPrompt(ev);
-  await pullStaged();
   renderAll();
+  // Itens entregues na abertura primeiro; o pedido de pareamento pendente fica por cima.
+  await pullStaged();
+  for (const ev of snap.pending) openPrompt(ev);
 }
 async function pullStaged() {
   const paths = await call("take_staged");
-  if (paths?.length) { paths.forEach(addStaged); raf(renderStage); }
+  if (paths?.length) { paths.forEach(addStaged); openSendPanel(); }
 }
 async function refreshPeers() {
   const s = await call("snapshot");
@@ -85,14 +104,15 @@ async function refreshPeers() {
   S.snap.peers = s.peers;
   S.snap.tailscale = s.tailscale;
   raf(renderPeers);
-  raf(renderStage);
+  raf(renderSend);
+  raf(drawMenu);
 }
 async function refreshHistory() {
   const s = await call("snapshot");
   if (!s || !S.snap) return;
   S.snap.history = s.history;
   S.snap.settings = s.settings;
-  raf(renderHistory);
+  raf(renderRecent);
 }
 
 function upsertTransfer(t) {
@@ -109,7 +129,7 @@ listen("rd", ({ payload: ev }) => {
       const wasFinished = S.snap.transfers.find((x) => x.id === ev.id)?.finished;
       upsertTransfer(ev);
       if (ev.dir === "recv" && ev.state !== "waiting") closeModal("offer-" + ev.id);
-      raf(renderQueue);
+      liveRender();
       if (ev.finished && !wasFinished) refreshHistory();
       break;
     }
@@ -122,11 +142,35 @@ listen("rd", ({ payload: ev }) => {
       refreshPeers();
       break;
     case "notice": toast(ev.message); break;
-    case "drag": $("drop").classList.toggle("over", ev.over); break;
-    case "drop": $("drop").classList.remove("over"); ev.paths.forEach(addStaged); renderStage(); break;
+    case "drag": onDrag(ev); break;
+    case "drop": onDrop(ev); break;
     case "staged": pullStaged(); break;
   }
 });
+
+/* ---------- arrastar até o cartão ---------- */
+/** Aparelho pareado e online sob o ponto (x, y) da janela, se houver. */
+function peerAt(x, y) {
+  if (typeof x !== "number" || typeof y !== "number") return null;
+  const id = document.elementFromPoint(x, y)?.closest?.("[data-peer]")?.dataset.peer;
+  const p = id && pairedPeers().find((q) => q.id === id);
+  return p && p.online ? p : null;
+}
+function markDrop(id) {
+  S.dropId = id || null;
+  for (const c of $("grid").querySelectorAll("[data-peer]")) c.classList.toggle("drop-target", c.dataset.peer === id);
+}
+function onDrag(ev) {
+  if (!ev.over) S.dropId = null;
+  document.body.classList.toggle("dragging", !!ev.over);
+  markDrop(ev.over && !S.modals.length ? peerAt(ev.x, ev.y)?.id : null);
+}
+function onDrop(ev) {
+  const target = S.modals.length || S.drawer ? null : peerAt(ev.x, ev.y);
+  onDrag({ over: false });
+  if (target) sendTo([target.id], ev.paths);
+  else { ev.paths.forEach(addStaged); openSendPanel(); }
+}
 
 /* ---------- itens preparados e envio ---------- */
 function addStaged(path) {
@@ -141,105 +185,185 @@ async function sendTo(ids, paths) {
   const r = await call("send", { peerIds: ids, paths });
   if (!r) return false;
   toast(ids.length > 1 ? `Na fila para ${ids.length} aparelhos` : "Na fila");
-  setTab("queue");
   return true;
 }
-async function pick(folder) {
+async function pickFor(p, folder) {
   const paths = await call("pick_paths", { folder });
-  (paths || []).forEach((p) => addStaged(p));
-  renderStage();
+  if (paths?.length) sendTo([p.id], paths);
 }
 
 /* ---------- renderização ---------- */
 function renderAll() {
-  const s = S.snap;
-  $("me").textContent = `${s.settings.device_name} · porta ${s.port}`;
-  renderStage(); renderPeers(); renderQueue(); renderHistory();
+  $("me").textContent = `${S.snap.settings.device_name} · ${S.snap.port}`;
+  renderPeers(); renderRecent();
 }
 
-function renderStage() {
-  const box = $("stage");
-  keepFocus(box, () => drawStage(box));
+// Com o botão do mouse apertado, adia o redesenho vindo do progresso (a cada 250 ms): trocar o
+// botão entre o mousedown e o mouseup faria o clique se perder.
+let held = false, late = false;
+document.addEventListener("mousedown", (e) => { held = !!e.target.closest?.("#grid, #recent"); }, true);
+document.addEventListener("mouseup", () => {
+  held = false;
+  if (late) { late = false; setTimeout(() => S.snap && liveRender(), 0); }
+}, true);
+function liveRender() {
+  if (held) { late = true; return; }
+  raf(renderPeers); raf(renderRecent);
 }
-function drawStage(box) {
-  box.replaceChildren();
-  box.hidden = !S.staged.length;
-  if (!S.staged.length) return;
-  const peers = pairedPeers();
-  for (const id of [...S.targets]) if (!peers.some((p) => p.id === id)) S.targets.delete(id);
-  const n = S.targets.size;
-  box.append(
-    h("div", { class: "stage-head" },
-      h("h2", { text: `${S.staged.length} ${S.staged.length === 1 ? "item pronto" : "itens prontos"} para enviar` }),
-      h("button", { class: "btn small", text: "Limpar", onclick: () => { S.staged = []; renderStage(); } })),
-    h("div", { class: "chips" }, S.staged.map((p) =>
-      h("div", { class: "chip", title: p },
-        h("span", { text: base(p) }),
-        h("button", { "aria-label": `Remover ${base(p)}`, text: "×", onclick: () => { S.staged = S.staged.filter((x) => x !== p); renderStage(); } })))),
-    peers.length
-      ? h("div", { class: "targets", role: "group", "aria-label": "Destinos" }, peers.map((p) =>
-          h("label", { class: "target" },
-            h("input", { type: "checkbox", checked: S.targets.has(p.id), disabled: !p.online, onchange: (e) => { e.target.checked ? S.targets.add(p.id) : S.targets.delete(p.id); renderStage(); } }),
-            h("span", { class: "dot" + (p.online ? " on" : "") }),
-            h("span", { class: "grow name", text: p.name }),
-            h("span", { class: "sub", text: p.online ? ROUTES[p.route] || "" : "Offline" }))))
-      : h("p", { class: "hint", text: "Pareie um aparelho na aba Aparelhos para poder enviar." }),
-    h("button", {
-      class: "btn primary", disabled: !n,
-      text: n ? `Enviar para ${n} ${n === 1 ? "aparelho" : "aparelhos"}` : "Escolha ao menos um aparelho",
-      onclick: async () => { if (await sendTo([...S.targets], S.staged)) { S.staged = []; renderStage(); } },
-    }));
+
+const activeOf = (p) => S.snap.transfers.find((t) => !t.finished && t.peer_id === p.id);
+const pct = (t) => (t.total ? Math.min(100, (t.bytes / t.total) * 100) : t.finished && t.state === "done" ? 100 : 0);
+
+function peerState(p) {
+  const t = p.paired && p.online ? activeOf(p) : null;
+  if (t) return t.state === "sending" || t.state === "receiving" ? `${t.dir === "send" ? "Enviando" : "Recebendo"} ${Math.round(pct(t))}%` : STATES[t.state] || "Em andamento";
+  if (!p.online) return "Fora da rede";
+  return p.paired ? "Pronto" : "Não pareado";
 }
 
 function peerCard(p) {
-  const menuOpen = S.menu === p.id;
-  const sub = p.online ? [ROUTES[p.route], p.addr].filter(Boolean).join(" · ") : p.paired ? "Offline" : "";
-  const actions = [];
-  if (p.paired) {
-    actions.push(h("button", { class: "btn small", text: "Enviar…", disabled: !p.online, title: p.online ? "" : "Aparelho offline", onclick: async () => { const ps = await call("pick_paths", { folder: false }); if (ps?.length) sendTo([p.id], ps); } }));
-  } else {
-    actions.push(h("button", { class: "btn small primary", text: "Parear", disabled: !p.online, onclick: () => call("pair", { peerId: p.id }) }));
+  const canSend = p.paired && p.online;
+  const props = {
+    class: "device" + (canSend ? " go send" : "") + (p.online ? "" : " off") + (S.dropId === p.id ? " drop-target" : ""),
+    "data-peer": p.id, title: p.online ? [ROUTES[p.route], p.addr].filter(Boolean).join(" · ") : "Aparelho fora da rede",
+  };
+  // O clique do cartão é um <button> que o cobre; ⋯ e Parear ficam ao lado dele, nunca dentro.
+  let main = null;
+  if (canSend) {
+    main = h("button", { class: "card-main", "aria-label": `Enviar para ${p.name}`, onclick: () => pickFor(p, false) });
+  } else if (!p.paired && p.online) {
+    props.class += " go";
+    main = h("button", { class: "card-main", "aria-label": `Parear com ${p.name}`, onclick: () => call("pair", { peerId: p.id }) });
   }
-  const menu = menuOpen ? h("div", { class: "menu", role: "menu" }, peerMenu(p)) : null;
-  actions.push(h("div", { class: "menu-wrap" },
-    h("button", { class: "icon-btn", "aria-label": `Mais opções de ${p.name}`, "aria-haspopup": "menu", "aria-expanded": String(menuOpen), onclick: (e) => { e.stopPropagation(); S.menu = menuOpen ? null : p.id; renderPeers(); } },
-      h("span", { text: "⋯" })),
-    menu));
-  return h("div", { class: "card" },
-    h("div", { class: "row" },
-      h("div", { class: "avatar", text: initial(p.name) }),
-      h("div", { class: "grow" },
-        h("div", { class: "name", text: p.name }),
-        h("div", { class: "sub row" }, h("span", { class: "dot" + (p.online ? " on" : "") }), h("span", { text: sub || (p.online ? "Online" : "Offline") }))),
-      actions));
+  props.oncontextmenu = (e) => {
+    e.preventDefault();
+    // Menu de contexto pelo teclado (Shift+F10) vem sem posição: ancora no cartão.
+    if (!e.clientX && !e.clientY) { const r = e.currentTarget.getBoundingClientRect(); openMenu(p, r.left + r.width / 2, r.top + r.height / 2); }
+    else openMenu(p, e.clientX, e.clientY);
+  };
+  const open = S.menu?.id === p.id;
+  return h("div", props,
+    main,
+    h("div", { class: "avatar" }, icon("laptop")),
+    h("div", { class: "name", text: p.name }),
+    h("div", { class: "state" }, h("span", { class: "dot" + (p.online ? " on" : "") }), h("span", { text: peerState(p) })),
+    !p.paired ? h("button", { class: "btn small primary go-btn", text: "Parear", disabled: !p.online, onclick: (e) => { e.stopPropagation(); call("pair", { peerId: p.id }); } }) : null,
+    h("button", {
+      class: "icon-btn more", "aria-label": `Mais opções de ${p.name}`, "aria-haspopup": "menu", "aria-expanded": String(open),
+      onclick: (e) => { e.stopPropagation(); if (S.menu?.id === p.id) closeMenu(); else { const r = e.currentTarget.getBoundingClientRect(); openMenu(p, r.right, r.bottom + 4, true); } },
+    }, icon("more")));
 }
 
-function peerMenu(p) {
-  const items = [h("button", { role: "menuitem", text: "Renomear…", onclick: () => renameDialog(p) })];
+function addCard() {
+  return h("div", {
+    class: "device add go", role: "button", tabindex: "0", "aria-label": "Parear ou adicionar aparelho por nome ou IP",
+    onclick: addDialog,
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); addDialog(); } },
+  },
+    h("div", { class: "avatar" }, icon("plus")),
+    h("div", { class: "name", text: "Parear" }),
+    h("div", { class: "state" }, h("span", { text: "adicionar por nome ou IP" })));
+}
+
+function renderPeers() {
+  const s = S.snap;
+  const paired = s.peers.filter((p) => p.paired);
+  const found = s.peers.filter((p) => !p.paired);
+  keepFocus($("grid"), () => fill($("grid"), paired.map(peerCard), found.map(peerCard), addCard()));
+  const tsText = TAILSCALE[s.tailscale] || "";
+  $("chip-ts").textContent = "Só rede local";
+  $("chip-ts").title = tsText;
+  $("chip-ts").hidden = !tsText;
+  const empty = !s.peers.length;
+  $("empty-state").hidden = !empty;
+  $("grid").hidden = empty;
+  $("lead").hidden = !paired.length;
+  if (S.menu?.id && !S.snap.peers.some((p) => p.id === S.menu.id)) closeMenu();
+}
+
+/* ---------- menu do aparelho ---------- */
+function openMenu(p, x, y, alignRight) {
+  S.menu = { id: p.id, x, y, alignRight };
+  renderPeers();
+  drawMenu();
+  $("menu-host").querySelector("button:not(:disabled)")?.focus();
+}
+function closeMenu(restore) {
+  if (!S.menu) return;
+  const { id, kind } = S.menu;
+  S.menu = null;
+  $("menu-host").replaceChildren();
+  renderPeers();
+  if (restore && kind === "send") $("btn-send").focus();
+  else if (restore) $("grid").querySelector(`[data-peer="${CSS.escape(id)}"] .more`)?.focus();
+}
+const effectiveAuto = (p) => (p.auto_accept ?? S.snap.settings.auto_accept);
+
+/** Menu do botão "Enviar…" do cabeçalho: escolher arquivos ou uma pasta sem arrastar. */
+function openSendMenu() {
+  if (S.menu?.kind === "send") return closeMenu();
+  const r = $("btn-send").getBoundingClientRect();
+  S.menu = { kind: "send", x: r.right, y: r.bottom + 4, alignRight: true };
+  renderPeers();
+  drawMenu();
+  $("menu-host").querySelector("button:not(:disabled)")?.focus();
+}
+async function pickToSend(folder) {
+  closeMenu();
+  const paths = await call("pick_paths", { folder });
+  if (paths?.length) { paths.forEach(addStaged); openSendPanel(); }
+}
+
+function drawMenu() {
+  const host = $("menu-host");
+  $("btn-send").setAttribute("aria-expanded", String(S.menu?.kind === "send"));
+  if (S.menu?.kind === "send") {
+    const m = h("div", { class: "menu narrow", role: "menu", "aria-label": "Enviar" },
+      h("button", { role: "menuitem", text: "Arquivos…", onclick: () => pickToSend(false) }),
+      h("button", { role: "menuitem", text: "Pasta…", onclick: () => pickToSend(true) }));
+    host.replaceChildren(m);
+    placeMenu(m);
+    return;
+  }
+  const p = S.menu && S.snap.peers.find((q) => q.id === S.menu.id);
+  if (!p) { host.replaceChildren(); return; }
+  const idx = host.contains(document.activeElement) ? [...host.querySelectorAll("button")].indexOf(document.activeElement) : -1;
+  const sw = (label, on, fn) => h("button", { role: "menuitemcheckbox", "aria-checked": String(on), onclick: fn }, h("span", { text: label }), h("span", { class: "tog" }));
+  const items = [];
   if (p.paired) {
-    const check = (on) => (on ? "✓ " : "   ");
-    const mark = (v) => check(p.auto_accept === v);
     items.push(
+      h("button", { role: "menuitem", disabled: !p.online, text: "Enviar pasta…", onclick: () => { closeMenu(); pickFor(p, true); } }),
+      h("button", { role: "menuitem", text: "Renomear…", onclick: () => renameDialog(p) }),
       h("hr"),
-      h("button", { role: "menuitem", text: mark(null) + "Seguir a configuração geral", onclick: () => setAuto(p, null) }),
-      h("button", { role: "menuitem", text: mark(true) + "Aceitar envios sem perguntar", onclick: () => setAuto(p, true) }),
-      h("button", { role: "menuitem", text: mark(false) + "Sempre perguntar", onclick: () => setAuto(p, false) }),
-      h("hr"),
-      h("button", { role: "menuitemcheckbox", "aria-checked": String(p.can_browse), text: check(p.can_browse) + "Pode navegar nas pastas liberadas", onclick: () => browseToggle(p) }),
+      sw("Aceitar sem perguntar", effectiveAuto(p), () => setAuto(p, !effectiveAuto(p))),
+      sw("Pode navegar nas pastas liberadas", p.can_browse, () => browseToggle(p)),
       h("hr"),
       h("button", { class: "danger", role: "menuitem", text: "Revogar pareamento…", onclick: () => revokeDialog(p) }));
+  } else {
+    items.push(h("button", { role: "menuitem", text: "Renomear…", onclick: () => renameDialog(p) }));
   }
-  if (p.manual) items.push(h("button", { role: "menuitem", text: "Remover da lista", onclick: async () => { S.menu = null; await call("forget_remote", { id: p.id }); refreshPeers(); } }));
-  return items;
+  if (p.manual) {
+    if (!p.paired) items.push(h("hr"));
+    items.push(h("button", { role: "menuitem", text: "Remover da lista", onclick: async () => { closeMenu(); await call("forget_remote", { id: p.id }); refreshPeers(); } }));
+  }
+  const m = h("div", { class: "menu", role: "menu", "aria-label": `Opções de ${p.name}` }, items);
+  host.replaceChildren(m);
+  placeMenu(m);
+  if (idx >= 0) m.querySelectorAll("button")[idx]?.focus();
+}
+function placeMenu(m) {
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(S.menu.x - (S.menu.alignRight ? r.width : 0), innerWidth - r.width - 8)) + "px";
+  m.style.top = Math.max(8, Math.min(S.menu.y, innerHeight - r.height - 8)) + "px";
 }
 /** Ligar pede confirmação (dá acesso de leitura); desligar é imediato. */
 function browseToggle(p) {
-  S.menu = null; renderPeers();
   const set = async (value) => {
     if ((await call("set_peer_browse", { id: p.id, value })) === undefined) return;
     toast(value ? `${p.name} pode navegar nas pastas liberadas` : `${p.name} não navega mais nas pastas`);
     refreshPeers();
   };
+  closeMenu();
   if (p.can_browse) return set(false);
   const n = S.snap.settings.shared_dirs.length;
   const what =
@@ -251,115 +375,89 @@ function browseToggle(p) {
       [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("browse") }), h("button", { class: "btn primary", text: "Permitir", onclick: () => { closeModal("browse"); set(true); } })]),
     () => closeModal("browse"));
 }
+/** Ligado grava true; desligado grava false (nunca volta a null: o valor mostrado é o que vale). */
 async function setAuto(p, value) {
-  S.menu = null;
+  p.auto_accept = value;
+  drawMenu();
   await call("set_peer_auto_accept", { id: p.id, value });
   refreshPeers();
 }
 
-function renderPeers() {
-  const box = $("panel-peers");
-  const s = S.snap;
-  const paired = s.peers.filter((p) => p.paired);
-  const found = s.peers.filter((p) => !p.paired);
-  const typed = $("add-input");
-  const keep = typed ? { value: typed.value, focus: document.activeElement === typed } : null;
-  const input = h("input", { class: "input", id: "add-input", placeholder: "Nome ou IP (ex.: casa-pc ou 100.64.0.5)", "aria-label": "Nome ou IP do aparelho", autocomplete: "off", spellcheck: "false" });
-  const add = async () => {
-    const text = input.value.trim();
-    if (!text) return;
-    const p = await call("add_remote", { text });
-    if (p) { input.value = ""; toast(`${p.name} encontrado`); refreshPeers(); }
+/* ---------- Recentes ---------- */
+$("clear-recent").addEventListener("click", () => {
+  const go = async () => {
+    closeModal("clear");
+    await call("clear_finished"); await call("clear_history");
+    S.snap.transfers = S.snap.transfers.filter((t) => !t.finished); S.snap.history = []; S.showAll = false; renderRecent();
   };
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
-  if (keep) input.value = keep.value;
-  fill(box,
-    h("p", { class: "hint", text: TAILSCALE[s.tailscale] || "" }),
-    h("div", { class: "section-title" }, h("span", { text: "Pareados" })),
-    paired.length ? paired.map(peerCard) : h("div", { class: "empty", text: "Nenhum aparelho pareado ainda." }),
-    found.length ? [h("div", { class: "section-title" }, h("span", { text: "Encontrados" })), found.map(peerCard)] : null,
-    h("div", { class: "section-title" }, h("span", { text: "Adicionar por nome ou IP" })),
-    h("div", { class: "add" }, input, h("button", { class: "btn", text: "Adicionar", onclick: add })),
-    h("p", { class: "hint", text: "Para aparelhos fora da rede local, use o nome do Tailscale ou o IP 100.x." }));
-  if (keep?.focus) input.focus();
-}
-
-function transferRow(t) {
-  const pct = t.total ? Math.min(100, (t.bytes / t.total) * 100) : t.finished && t.state === "done" ? 100 : 0;
+  openModal("clear",
+    modal("Limpar o histórico e as transferências concluídas?", h("p", { text: "Os arquivos já recebidos continuam na pasta de recebimento; só a lista some." }),
+      [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("clear") }), h("button", { class: "btn danger", text: "Limpar", onclick: go })]),
+    () => closeModal("clear"));
+});
+function recentRow(t) {
   const active = !t.finished;
   const dir = t.dir === "send" ? `Para ${t.peer_name}` : `De ${t.peer_name}`;
-  const meta = [
-    h("span", { text: STATES[t.state] || t.state }),
-    t.total ? h("span", { text: `${fmtBytes(t.bytes)} de ${fmtBytes(t.total)}` }) : null,
-    active && t.speed > 0 ? h("span", { text: `${fmtBytes(t.speed)}/s` }) : null,
-    t.route ? h("span", { class: "pill " + t.route, text: ROUTES[t.route] || t.route }) : null,
-  ];
-  const btns = [];
-  if (active) btns.push(h("button", { class: "btn small", text: "Cancelar", onclick: () => call("cancel", { id: t.id }) }));
-  // Downloads puxados pelo aparelho (id "p…") não se repetem daqui: virariam um envio não pedido.
-  if (t.finished && t.dir === "send" && t.state !== "done" && !t.id.startsWith("p")) btns.push(h("button", { class: "btn small", text: "Tentar de novo", onclick: async () => { if ((await call("retry", { id: t.id })) !== undefined) { S.snap.transfers = S.snap.transfers.filter((x) => x.id !== t.id); renderQueue(); } } }));
-  if (t.finished && t.dir === "recv" && t.state === "done" && t.path) {
-    btns.push(h("button", { class: "btn small", text: "Abrir", onclick: () => call("open_path", { path: t.path }) }),
-      h("button", { class: "btn small", text: "Mostrar na pasta", onclick: () => call("reveal_path", { path: t.path }) }));
+  const bits = [dir, `${t.files} ${t.files === 1 ? "arquivo" : "arquivos"}`];
+  if (active) {
+    bits.push(t.total ? `${fmtBytes(t.bytes)} de ${fmtBytes(t.total)}` : STATES[t.state] || t.state);
+    if (t.speed > 0) bits.push(`${fmtBytes(t.speed)}/s`);
+  } else {
+    bits.push(STATES[t.state] || t.state);
+    if (t.total) bits.push(fmtBytes(t.total));
   }
-  return h("div", { class: "card", "data-id": t.id },
-    h("div", { class: "row" },
-      h("div", { class: "grow" }, h("div", { class: "name", text: t.summary || "Transferência" }), h("div", { class: "sub", text: `${dir} · ${t.files} ${t.files === 1 ? "arquivo" : "arquivos"}` }))),
-    h("div", { class: "bar" + (t.state === "done" ? " done" : t.state === "failed" ? " bad" : ""), role: "progressbar", "aria-valuenow": String(Math.round(pct)), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct}%` })),
-    h("div", { class: "t-meta" }, meta),
-    t.error ? h("div", { class: "err", text: t.error }) : null,
-    btns.length ? h("div", { class: "t-actions" }, btns) : null);
+  const btns = [];
+  if (active) btns.push(h("button", { class: "link", text: "Cancelar", onclick: () => call("cancel", { id: t.id }) }));
+  // Downloads puxados pelo aparelho (id "p…") não se repetem daqui: virariam um envio não pedido.
+  if (t.finished && t.dir === "send" && t.state !== "done" && !t.id.startsWith("p")) btns.push(h("button", { class: "link", text: "Tentar de novo", onclick: async () => { if ((await call("retry", { id: t.id })) !== undefined) { S.snap.transfers = S.snap.transfers.filter((x) => x.id !== t.id); renderRecent(); } } }));
+  if (t.finished && t.dir === "recv" && t.state === "done" && t.path) btns.push(...openBtns(t.path));
+  return h("div", { class: "item", "data-id": t.id },
+    icon(t.dir === "send" ? "up" : "down"),
+    h("div", { class: "grow" },
+      h("div", { class: "title", text: t.summary || "Transferência", title: t.summary }),
+      active || t.error || t.state === "failed" ? h("div", { class: "bar" + (t.state === "failed" ? " bad" : ""), role: "progressbar", "aria-label": "Progresso", "aria-valuenow": String(Math.round(pct(t))), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct(t)}%` })) : null,
+      h("div", { class: "sub" }, h("span", { class: "sub-text", text: bits.join(" · ") }), t.route ? h("span", { class: "pill " + t.route, text: ROUTES[t.route] || t.route }) : null),
+      t.error ? h("div", { class: "err", text: t.error }) : null),
+    btns.length ? h("div", { class: "acts" }, btns) : null);
+}
+const openBtns = (path) => [
+  h("button", { class: "link", text: "Abrir", onclick: () => call("open_path", { path }) }),
+  h("button", { class: "link", text: "Mostrar", onclick: () => call("reveal_path", { path }) }),
+];
+function historyRow(e) {
+  return h("div", { class: "item" },
+    icon(e.dir === "send" ? "up" : "down"),
+    h("div", { class: "grow" },
+      h("div", { class: "title", text: e.summary, title: e.summary }),
+      h("div", { class: "sub", text: `${e.dir === "send" ? "Para" : "De"} ${e.peer} · ${e.status === "done" ? "" : (STATES[e.status] || e.status) + " · "}${fmtBytes(e.bytes)} · ${fmtShort(e.ts)}` })),
+    e.dir === "recv" && e.status === "done" && e.path ? h("div", { class: "acts" }, openBtns(e.path)) : null);
 }
 
-// Com o botão do mouse apertado sobre a fila, adia o redesenho: trocar o botão entre o
-// mousedown e o mouseup faria o clique se perder (o progresso redesenha a cada 250 ms).
-let queueHeld = false, queueLate = false;
-document.addEventListener("mousedown", (e) => { queueHeld = !!e.target.closest?.("#panel-queue"); }, true);
-document.addEventListener("mouseup", () => {
-  queueHeld = false;
-  if (queueLate) { queueLate = false; setTimeout(() => S.snap && renderQueue(), 0); }
-}, true);
-
-function renderQueue() {
-  if (queueHeld) { queueLate = true; return; }
-  const list = [...S.snap.transfers].sort((a, b) => Number(a.finished) - Number(b.finished) || b.started - a.started);
-  const active = list.filter((t) => !t.finished).length;
-  const badge = $("queue-badge");
-  badge.hidden = !active;
-  badge.textContent = active;
-  const box = $("panel-queue");
-  fill(box,
-    list.some((t) => t.finished) ? h("div", { class: "section-title" }, h("span", { text: "Fila e concluídos" }), h("button", { class: "btn small", text: "Limpar concluídos", onclick: async () => { await call("clear_finished"); S.snap.transfers = S.snap.transfers.filter((t) => !t.finished); renderQueue(); } })) : null,
-    list.length ? list.map(transferRow) : h("div", { class: "empty", text: "Nenhuma transferência por enquanto." }));
+function renderRecent() {
+  // Em andamento primeiro; envios que falharam nesta sessão ficam à mão para "Tentar de novo".
+  const live = [...S.snap.transfers].filter((t) => !t.finished || (t.dir === "send" && t.state !== "done" && !t.id.startsWith("p")))
+    .sort((a, b) => Number(a.finished) - Number(b.finished) || b.started - a.started);
+  const twin = (e) => live.some((t) => t.finished && t.dir === e.dir && t.peer_name === e.peer && t.summary === e.summary && t.state === e.status);
+  const all = S.snap.history.filter((e) => !twin(e));
+  const hist = S.showAll ? all : all.slice(0, HISTORY_SHOWN);
+  const any = S.snap.transfers.some((t) => t.finished) || S.snap.history.length;
+  keepFocus($("recent"), () => fill($("recent"),
+    live.length || hist.length
+      ? h("div", { class: "list" }, live.map(recentRow), hist.map(historyRow))
+      : null,
+    all.length > hist.length ? h("div", { class: "list-foot" }, h("button", { class: "link", text: `Mostrar tudo (${all.length})`, onclick: () => { S.showAll = true; renderRecent(); } })) : null));
+  $("clear-recent").hidden = !any;
+  $("recent-box").hidden = !(live.length || hist.length);
 }
-
-function renderHistory() {
-  const hist = S.snap.history;
-  fill($("panel-history"),
-    hist.length ? h("div", { class: "section-title" }, h("span", { text: "Últimas transferências" }), h("button", { class: "btn small", text: "Limpar histórico", onclick: async () => { await call("clear_history"); S.snap.history = []; renderHistory(); } })) : null,
-    hist.length
-      ? hist.map((e) => h("div", { class: "card" },
-          h("div", { class: "row" },
-            h("div", { class: "grow" },
-              h("div", { class: "name", text: e.summary }),
-              h("div", { class: "sub", text: `${e.dir === "send" ? "Para" : "De"} ${e.peer} · ${fmtBytes(e.bytes)} · ${fmtShort(e.ts)}` })),
-            h("span", { class: "pill " + (e.status === "done" ? "lan" : "warn"), text: STATES[e.status] || e.status }),
-            e.dir === "recv" && e.status === "done" && e.path ? h("button", { class: "btn small", text: "Mostrar", onclick: () => call("reveal_path", { path: e.path }) }) : null)))
-      : h("div", { class: "empty", text: "O histórico aparece aqui." }));
-}
-
-function setTab(tab) {
-  S.tab = tab;
-  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
-  for (const k of ["peers", "queue", "history"]) $("panel-" + k).hidden = k !== tab;
-}
+$("chip-ts").addEventListener("click", () => toast(TAILSCALE[S.snap.tailscale] || ""));
+$("btn-empty-add").addEventListener("click", () => addDialog());
 
 /* ---------- janelas (modais) ---------- */
 function openModal(key, node, onOutside) {
   closeModal(key);
   S.modals.push({ key, node, onOutside });
   drawModals();
-  node.querySelector("button.primary, input, button")?.focus();
+  node.querySelector("input, button:not(:disabled)")?.focus();
 }
 function closeModal(key) {
   S.modals = S.modals.filter((m) => m.key !== key);
@@ -378,6 +476,14 @@ $("modal-host").addEventListener("mousedown", (e) => {
 function modal(title, body, actions) {
   return h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
     h("h2", { text: title }), body, h("div", { class: "modal-actions" }, actions));
+}
+
+/** Confirmação de descarte (gaveta, Renomear, Adicionar, itens do Enviar para…): clique fora ou Esc continuam editando. */
+function askDiscard(title, text, discard) {
+  openModal("discard",
+    modal(title, h("p", { text }),
+      [h("button", { class: "btn primary", text: "Continuar editando", onclick: () => closeModal("discard") }), h("button", { class: "btn danger", text: "Descartar", onclick: () => { closeModal("discard"); discard(); } })]),
+    () => closeModal("discard"));
 }
 
 function openPrompt(ev) {
@@ -400,21 +506,83 @@ function openPrompt(ev) {
 }
 
 function renameDialog(p) {
-  S.menu = null; renderPeers();
+  closeMenu();
   const input = h("input", { class: "input", value: p.name, "aria-label": "Novo nome" });
   const save = async () => { const v = input.value.trim(); closeModal("rename"); if (v && v !== p.name) { await call("rename_peer", { id: p.id, name: v }); refreshPeers(); } };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
-  openModal("rename", modal("Renomear aparelho", input, [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("rename") }), h("button", { class: "btn primary", text: "Salvar", onclick: save })]), () => closeModal("rename"));
+  const leave = () => closeModal("rename");
+  const tryLeave = () => (input.value.trim() !== p.name ? askDiscard("Descartar alterações?", "O novo nome ainda não foi salvo.", leave) : leave());
+  openModal("rename", modal("Renomear aparelho", input, [h("button", { class: "btn", text: "Cancelar", onclick: leave }), h("button", { class: "btn primary", text: "Salvar", onclick: save })]), tryLeave);
   input.select();
 }
 
 function revokeDialog(p) {
-  S.menu = null; renderPeers();
+  closeMenu();
   const go = async () => { closeModal("revoke"); await call("unpair", { id: p.id }); toast(`${p.name} não está mais pareado`); refreshPeers(); };
   openModal("revoke",
     modal(`Revogar ${p.name}?`, h("p", { text: "Esse aparelho deixa de poder enviar para este. Para voltar, é preciso parear de novo." }),
       [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("revoke") }), h("button", { class: "btn danger", text: "Revogar", onclick: go })]),
     () => closeModal("revoke"));
+}
+
+/** Cartão "Parear / adicionar por nome ou IP": o aparelho entra na grade e aparece com "Parear". */
+function addDialog() {
+  const input = h("input", { class: "input", placeholder: "Nome ou IP (ex.: casa-pc ou 100.64.0.5)", "aria-label": "Nome ou IP do aparelho", autocomplete: "off", spellcheck: "false" });
+  const add = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    const p = await call("add_remote", { text });
+    if (p) { closeModal("add"); toast(`${p.name} encontrado`); refreshPeers(); }
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+  const leave = () => closeModal("add");
+  const tryLeave = () => (input.value.trim() ? askDiscard("Descartar alterações?", "O nome ou IP digitado ainda não foi adicionado.", leave) : leave());
+  openModal("add",
+    modal("Adicionar por nome ou IP",
+      h("div", {}, input, h("p", { class: "hint", text: "Aparelhos da rede local aparecem sozinhos na grade. Para os de fora, use o nome do Tailscale ou o IP 100.x." })),
+      [h("button", { class: "btn", text: "Cancelar", onclick: leave }), h("button", { class: "btn primary", text: "Adicionar", onclick: add })]),
+    tryLeave);
+  input.focus();
+}
+
+/* ---------- painel "Enviar para…" ---------- */
+const sendOpen = () => S.modals.some((m) => m.key === "send");
+function cancelSend() { S.staged = []; S.targets.clear(); closeModal("send"); }
+function openSendPanel() {
+  if (!S.staged.length) return;
+  if (sendOpen()) return renderSend();
+  const node = h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Enviar para…" });
+  // Clique fora/Esc com itens pedem confirmação; o botão Cancelar descarta direto.
+  openModal("send", node, () => (S.staged.length ? askDiscard("Descartar os itens?", "Os arquivos escolhidos não serão enviados.", cancelSend) : cancelSend()));
+  renderSend();
+  node.querySelector(".target:not(:disabled), .btn.primary:not(:disabled)")?.focus();
+}
+function renderSend() {
+  const node = S.modals.find((m) => m.key === "send")?.node;
+  if (!node) return;
+  const peers = pairedPeers();
+  for (const id of [...S.targets]) if (!peers.some((p) => p.id === id && p.online)) S.targets.delete(id);
+  const n = S.targets.size;
+  const add = async (folder) => { (await call("pick_paths", { folder }) || []).forEach(addStaged); renderSend(); };
+  keepFocus(node, () => fill(node,
+    h("h2", { text: "Enviar para…" }),
+    h("div", { class: "chips" }, S.staged.map((p) =>
+      h("div", { class: "chip", title: p },
+        h("span", { text: base(p) }),
+        h("button", { "aria-label": `Remover ${base(p)}`, text: "✕", onclick: () => { S.staged = S.staged.filter((x) => x !== p); S.staged.length ? renderSend() : cancelSend(); } })))),
+    h("div", {}, h("button", { class: "link", text: "+ Arquivos", onclick: () => add(false) }), h("button", { class: "link", text: "+ Pasta", onclick: () => add(true) })),
+    peers.length
+      ? h("div", { class: "targets", role: "group", "aria-label": "Destinos" }, peers.map((p) =>
+          h("button", { class: "target", role: "checkbox", "aria-checked": String(S.targets.has(p.id)), disabled: !p.online, onclick: () => { S.targets.has(p.id) ? S.targets.delete(p.id) : S.targets.add(p.id); renderSend(); } },
+            h("span", { class: "tick" }, icon("check")),
+            h("span", { class: "grow" }, p.name, h("div", { class: "sub", text: p.online ? ROUTES[p.route] || "Pronto" : "Fora da rede" })))))
+      : h("p", { class: "hint", text: "Pareie um aparelho para poder enviar." }),
+    h("div", { class: "modal-actions" },
+      h("button", { class: "btn", text: "Cancelar", onclick: cancelSend }),
+      h("button", {
+        class: "btn primary", disabled: !n, text: n ? `Enviar para ${n} ${n === 1 ? "aparelho" : "aparelhos"}` : "Escolha um aparelho",
+        onclick: async () => { if (await sendTo([...S.targets], S.staged)) { S.staged = []; S.targets.clear(); closeModal("send"); } },
+      }))));
 }
 
 /* ---------- configurações ---------- */
@@ -504,10 +672,7 @@ function sharedBlock() {
 function requestCloseSettings() {
   if (!S.drawer || S.drawer.saving || installing()) return;
   if (!dirty()) return closeSettings();
-  openModal("discard",
-    modal("Descartar alterações?", h("p", { text: "As mudanças nas configurações ainda não foram salvas." }),
-      [h("button", { class: "btn primary", text: "Continuar editando", onclick: () => closeModal("discard") }), h("button", { class: "btn danger", text: "Descartar", onclick: () => { closeModal("discard"); closeSettings(); } })]),
-    () => closeModal("discard"));
+  askDiscard("Descartar alterações?", "As mudanças nas configurações ainda não foram salvas.", closeSettings);
 }
 function closeSettings() {
   S.drawer = null;
@@ -522,7 +687,7 @@ async function saveSettings() {
   const saved = await call("update_settings", { patch: d.draft });
   if (saved) {
     S.snap.settings = saved;
-    $("me").textContent = `${saved.device_name} · porta ${S.snap.port}`;
+    $("me").textContent = `${saved.device_name} · ${S.snap.port}`;
     toast("Configurações salvas");
     closeSettings();
   } else {
@@ -540,14 +705,15 @@ function drawDrawer() {
   const set = (k, v) => { d.draft[k] = v; if (k === "theme") applyTheme(v); drawDrawer(); };
   const sw = (k, label, hint) => h("label", { class: "switch" },
     h("input", { type: "checkbox", checked: !!d.draft[k], disabled: d.saving, onchange: (e) => set(k, e.target.checked) }),
-    h("span", {}, h("span", { text: label }), hint ? h("div", { class: "hint", text: hint }) : null));
+    h("span", {}, h("span", { text: label }), hint ? h("div", { class: "hint", text: hint }) : null),
+    h("span", { class: "tog", "aria-hidden": "true" }));
   const items = () => [...dr.querySelectorAll("input, button")];
   const focusIdx = dr.contains(document.activeElement) ? items().indexOf(document.activeElement) : -1;
   const caret = focusIdx >= 0 && document.activeElement.type === "text" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   const scroll = dr.querySelector(".drawer-body")?.scrollTop || 0; // redesenhar não pode devolver a gaveta ao topo
   dr.replaceChildren(
     h("div", { class: "drawer-head" }, h("h2", { id: "drawer-title", text: "Configurações" }),
-      h("button", { class: "icon-btn", "aria-label": "Fechar", text: "✕", disabled: installing(), onclick: requestCloseSettings })),
+      h("button", { class: "icon-btn", "aria-label": "Fechar", title: "Fechar", text: "✕", disabled: installing(), onclick: requestCloseSettings })),
     h("div", { class: "drawer-body" },
       h("div", { class: "field" }, h("label", { for: "f-name", text: "Nome deste aparelho" }),
         h("input", { class: "input", id: "f-name", value: d.draft.device_name, disabled: d.saving, oninput: typing("device_name") })),
@@ -582,23 +748,39 @@ $("overlay").addEventListener("mousedown", requestCloseSettings);
 
 /* ---------- ligações fixas ---------- */
 $("btn-settings").addEventListener("click", openSettings);
-$("btn-rescan").addEventListener("click", (e) => {
-  const b = e.currentTarget;
-  b.classList.remove("spin"); void b.offsetWidth; b.classList.add("spin");
-  call("rescan");
-  setTimeout(refreshPeers, 1200);
-});
-$("pick-files").addEventListener("click", () => pick(false));
-$("pick-folder").addEventListener("click", () => pick(true));
-document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
-document.addEventListener("click", () => { if (S.menu) { S.menu = null; renderPeers(); } });
+$("btn-send").addEventListener("click", openSendMenu);
+// Com o menu aberto, o clique fora só fecha o menu: não chega ao cartão por baixo.
+document.addEventListener("click", (e) => {
+  if (!S.menu || e.target.closest?.(".menu, .more, #btn-send")) return;
+  e.preventDefault(); e.stopPropagation(); closeMenu();
+}, true);
+/** Mantém o Tab dentro da janela ou da gaveta aberta. */
+function trapTab(e, box) {
+  const f = [...box.querySelectorAll("button, input, select, [tabindex='0']")].filter((el) => !el.disabled && el.offsetParent !== null);
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
+}
 document.addEventListener("keydown", (e) => {
+  if (S.menu && !S.modals.length) {
+    const btns = [...$("menu-host").querySelectorAll("button:not(:disabled)")];
+    const i = btns.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); btns[(i + 1) % btns.length]?.focus(); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); btns[(i - 1 + btns.length) % btns.length]?.focus(); return; }
+    if (e.key === "Tab") { closeMenu(); return; }
+  }
+  if (e.key === "Tab") {
+    if (S.modals.length) trapTab(e, $("modal-host"));
+    else if (S.drawer) trapTab(e, $("drawer"));
+    return;
+  }
   if (e.key !== "Escape") return;
   if (S.modals.length) S.modals[S.modals.length - 1].onOutside?.();
-  else if (S.menu) { S.menu = null; renderPeers(); }
+  else if (S.menu) closeMenu(true);
   else if (S.drawer) requestCloseSettings();
 });
-document.addEventListener("contextmenu", (e) => e.preventDefault());
-setInterval(() => { if (S.snap && S.tab === "peers" && !S.menu && !S.drawer) refreshPeers(); }, 10000);
+document.addEventListener("contextmenu", (e) => { if (!e.defaultPrevented) e.preventDefault(); });
+setInterval(() => { if (S.snap && !S.menu && !S.drawer && !S.modals.length) refreshPeers(); }, 10000);
 
 load();

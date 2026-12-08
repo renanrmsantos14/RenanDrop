@@ -14,7 +14,6 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -39,8 +38,6 @@ struct App {
     /// Arquivos vindos do menu de contexto, esperando a escolha dos destinos.
     staged: Mutex<Vec<String>>,
     notified: Mutex<HashSet<String>>,
-    /// Último estado de arrastar enviado à janela; evita um evento por movimento do mouse.
-    dragging: AtomicBool,
     exe: PathBuf,
     /// Argumentos com que este processo foi aberto (para reabrir igual depois de atualizar).
     argv: Vec<String>,
@@ -499,22 +496,33 @@ fn show_window(app: &AppHandle) {
             let a = app.clone();
             w.on_window_event(move |e| {
                 if let WindowEvent::DragDrop(d) = e {
-                    let (over, ev) = match d {
-                        DragDropEvent::Enter { .. } | DragDropEvent::Over { .. } => {
-                            (true, serde_json::json!({"type":"drag","over":true}))
+                    // Windows entrega a posição em pixels físicos (divide pela escala); no Linux
+                    // (GTK) o wry já entrega pixels lógicos, então a escala é 1.
+                    #[cfg(windows)]
+                    let scale = a
+                        .get_webview_window("main")
+                        .and_then(|w| w.scale_factor().ok())
+                        .filter(|s| *s > 0.0)
+                        .unwrap_or(1.0);
+                    #[cfg(not(windows))]
+                    let scale = 1.0_f64;
+                    let at = |p: &tauri::PhysicalPosition<f64>| (p.x / scale, p.y / scale);
+                    let ev = match d {
+                        DragDropEvent::Enter { position, .. }
+                        | DragDropEvent::Over { position } => {
+                            let (x, y) = at(position);
+                            serde_json::json!({"type":"drag","over":true,"x":x,"y":y})
                         }
-                        DragDropEvent::Leave => {
-                            (false, serde_json::json!({"type":"drag","over":false}))
-                        }
-                        DragDropEvent::Drop { paths, .. } => {
-                            (false, serde_json::json!({"type":"drop","paths":paths}))
+                        DragDropEvent::Leave => serde_json::json!({"type":"drag","over":false}),
+                        DragDropEvent::Drop { paths, position } => {
+                            let (x, y) = at(position);
+                            serde_json::json!({"type":"drop","paths":paths,"x":x,"y":y})
                         }
                         _ => return,
                     };
-                    let is_drop = matches!(d, DragDropEvent::Drop { .. });
-                    if a.state::<App>().dragging.swap(over, Ordering::Relaxed) != over || is_drop {
-                        let _ = a.emit("rd", ev);
-                    }
+                    // Enquanto o arquivo está sobre a janela, cada movimento é emitido: o JS
+                    // descobre o cartão sob o cursor e só redesenha quando ele muda.
+                    let _ = a.emit("rd", ev);
                 }
             });
         }
@@ -719,7 +727,6 @@ fn main() {
             pending: Mutex::new(Vec::new()),
             staged: Mutex::new(Vec::new()),
             notified: Mutex::new(HashSet::new()),
-            dragging: AtomicBool::new(false),
             exe,
             argv: std::env::args().skip(1).collect(),
             update_cfg: updater::Cfg::production(&current_version()),

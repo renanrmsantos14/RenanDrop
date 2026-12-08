@@ -66,7 +66,19 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/android-smoke.sh
+          script: |
+            bash scripts/android-smoke.sh
+            # Sem isto o print sai coberto pelo pedido de notificação ou de bateria.
+            adb shell pm grant dev.renandrop.app android.permission.POST_NOTIFICATIONS || true
+            adb shell dumpsys deviceidle whitelist +dev.renandrop.app || true
+            adb shell am start -W -S -n dev.renandrop.app/.MainActivity
+            sleep 8
+            adb exec-out screencap -p > smoke/main.png
+            adb shell cmd uimode night yes
+            adb shell am start -W -S -n dev.renandrop.app/.MainActivity
+            sleep 8
+            adb exec-out screencap -p > smoke/main-escuro.png
+            adb shell cmd uimode night no
       - if: always()
         uses: actions/upload-artifact@v4
         with:

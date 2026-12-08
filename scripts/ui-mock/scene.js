@@ -1,0 +1,20 @@
+"use strict";
+// Cena escolhida por ?scene=: dispara os mesmos eventos/cliques que o usuário faria.
+(async () => {
+  // Prints não podem pegar animação pela metade.
+  document.head.append(Object.assign(document.createElement("style"), { textContent: "*,*::before,*::after{animation:none!important;transition:none!important}" }));
+  const scene = new URLSearchParams(location.search).get("scene");
+  await new Promise((r) => setTimeout(r, 300));
+  const card = (id) => document.querySelector(`[data-peer="${id}"]`);
+  const center = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+  if (scene === "drag") window.__emit({ type: "drag", over: true, ...center(card("p1")) });
+  if (scene === "menu") card("p2").querySelector(".more").click();
+  if (scene === "add") card("p1").parentElement.lastElementChild.click();
+  if (scene === "send") window.__emit({ type: "drop", paths: ["/home/renan/Documentos/proposta.pdf", "/home/renan/Imagens/foto-01.jpg", "/home/renan/Projetos/site"], x: 5, y: 700 });
+  if (scene === "sendmenu") document.getElementById("btn-send").click();
+  if (scene === "discarditems") { window.__emit({ type: "drop", paths: ["/home/renan/Documentos/proposta.pdf", "/home/renan/Imagens/foto-01.jpg"], x: 5, y: 700 }); await new Promise((r) => setTimeout(r, 50)); document.getElementById("modal-host").dispatchEvent(new MouseEvent("mousedown")); }
+  if (scene === "settings") document.getElementById("btn-settings").click();
+  if (scene === "pair") window.__emit({ type: "pair_prompt", req_id: "r1", peer_name: "Sala de reunião", code: "482913", outgoing: true });
+  if (scene === "offer") window.__emit({ type: "offer", tid: "x1", peer_name: "PC Casa", summary: "IMG_2041.jpg e mais 3", files: 4, total: 66e6 });
+  if (scene === "discard") { document.getElementById("btn-settings").click(); await new Promise((r) => setTimeout(r, 50)); const i = document.getElementById("f-name"); i.value = "Outro nome"; i.dispatchEvent(new Event("input")); document.getElementById("overlay").dispatchEvent(new MouseEvent("mousedown")); }
+})();

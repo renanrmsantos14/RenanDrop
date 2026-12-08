@@ -5,13 +5,15 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.renandrop.protocol.TransferInfo
+import dev.renandrop.protocol.TransferState
 
 class MainActivity : Activity(), RowActions {
     private lateinit var engine: Engine
@@ -29,20 +32,23 @@ class MainActivity : Activity(), RowActions {
     private lateinit var overlay: Overlay
     private lateinit var main: LinearLayout
     private lateinit var content: LinearLayout
+    private lateinit var scroll: ScrollView
     private lateinit var badge: TextView
+    private lateinit var fab: View
     private var insets = Rect()
     private var snap: Snapshot? = null
-    private var tab = 0
 
     // cabeçalho
     private lateinit var status: TextView
+    private lateinit var tsChip: TextView
 
     // enviar
-    private lateinit var stageEmpty: LinearLayout
-    private lateinit var stageFull: LinearLayout
     private lateinit var sendPanel: SendPanel
-    private var staged: Staged? = null
+    private var sheetLayer: Overlay.Layer? = null
     private var pickTarget: String? = null
+
+    /** A próxima escolha de arquivo/pasta acrescenta à folha "Enviar para…" aberta, em vez de iniciar um envio. */
+    private var addingToSheet = false
 
     // pedidos pendentes
     private lateinit var pendingCard: LinearLayout
@@ -57,20 +63,18 @@ class MainActivity : Activity(), RowActions {
     private var offerKey: String? = null
     private val dismissed = HashSet<String>()
 
-    // abas
-    private val tabViews = ArrayList<TextView>()
-    private lateinit var devicesBox: LinearLayout
-    private lateinit var transfersBox: LinearLayout
-    private lateinit var historyBox: LinearLayout
-    private lateinit var pairedList: KeyedList<PeerRow>
-    private lateinit var nearbyList: KeyedList<PeerRow>
-    private lateinit var transferList: KeyedList<TransferInfo>
-    private lateinit var historyList: KeyedList<HistoryEntry>
-    private lateinit var pairedEmpty: TextView
-    private lateinit var nearbyEmpty: TextView
-    private lateinit var tsText: TextView
-    private lateinit var transfersEmpty: TextView
-    private lateinit var historyEmpty: TextView
+    // grade de aparelhos
+    private lateinit var gridTitle: TextView
+    private lateinit var gridBox: LinearLayout
+    private lateinit var addCard: View
+    private lateinit var emptyState: View
+    private val cards = LinkedHashMap<String, DeviceCardView>()
+    private var gridViews: List<View> = emptyList()
+
+    // recentes
+    private lateinit var recentList: KeyedList<Recent>
+    private lateinit var recentBox: LinearLayout
+    private lateinit var clearRecent: TextView
 
     // ajustes
     private var settingsLayer: Overlay.Layer? = null
@@ -105,14 +109,15 @@ class MainActivity : Activity(), RowActions {
     private fun handleIntent(i: Intent?) {
         i ?: return
         if (i.hasExtra(EXTRA_TAB)) {
-            selectTab(i.getIntExtra(EXTRA_TAB, 0))
+            // Vindo de uma notificação: volta ao topo e reabre pedidos que estavam dispensados.
+            scroll.scrollTo(0, 0)
             dismissed.clear()
             snap?.let { syncAsk(it) }
             i.removeExtra(EXTRA_TAB)
         }
         if (i.getBooleanExtra(EXTRA_SEND, false)) {
             i.removeExtra(EXTRA_SEND)
-            root.post { pickFiles(null) }
+            root.post { chooseWhatToSend() }
         }
     }
 
@@ -151,31 +156,42 @@ class MainActivity : Activity(), RowActions {
         main = ui.vbox()
         overlay = Overlay(ui, root)
 
-        // Cabeçalho
-        val header = ui.hbox().apply { setPadding(ui.dp(16), ui.dp(12), ui.dp(8), ui.dp(8)) }
-        header.addView(ui.avatar("R", 40).apply { text = "R" })
-        status = ui.muted("", 12f)
-        val titles = ui.vbox().apply {
-            addView(ui.text("RenanDrop", 20f, bold = true))
-            addView(status, ui.lp(top = 3))
+        // Cabeçalho: nome, "Visível como", Ajustes
+        val header = ui.hbox().apply { setPadding(ui.dp(20), ui.dp(12), ui.dp(8), ui.dp(4)) }
+        status = chip(ui.p.muted)
+        tsChip = chip(ui.p.warn, ui.shape((ui.p.warn and 0x00FFFFFF) or 0x29000000, 99f)).apply {
+            text = "Só rede local"
+            ellipsize = null
+            setOnClickListener { snap?.let { ui.toast(tailscaleText(it.tailscale)) } }
+            visibility = View.GONE
         }
-        header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12) })
-        header.addView(ui.button("Ajustes", Ui.Kind.GHOST) { openSettings() })
+        val chips = ui.hbox().apply {
+            // Peso só no status: se faltar espaço, o nome é que encolhe e o aviso aparece inteiro.
+            addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(tsChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(6) })
+        }
+        val titles = ui.vbox().apply {
+            addView(ui.text("RenanDrop", 24f, bold = true))
+            addView(chips, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 6))
+        }
+        header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(ui.iconButton(Icon.GEAR, "Ajustes") { openSettings() })
         main.addView(header)
 
-        val scroll = ScrollView(this).apply {
+        scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
         }
-        content = ui.vbox().apply { setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(40)) }
+        content = ui.vbox().apply { setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(112)) }
         scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        main.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // Puxar para atualizar chama a busca de novo (no lugar do botão "Procurar de novo").
+        main.addView(PullRefresh(ui, scroll) { engine.rescan() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(main, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // Pedido esperando resposta
         pendingCard = ui.card(14).apply {
-            background = ui.shape(p.surface, 16f, p.accent)
+            background = ui.shape(p.surface, 14f, p.accent)
             addView(ui.text("Há um pedido esperando a sua resposta", 14f, bold = true))
             addView(ui.button("Responder", Ui.Kind.PRIMARY) {
                 dismissed.clear()
@@ -186,81 +202,99 @@ class MainActivity : Activity(), RowActions {
         content.addView(pendingCard, ui.lp(top = 8))
 
         // Versão nova do app
-        updateCard = ui.card(14).apply {
+        // Uma linha só: título e botão, para não empurrar a tela para baixo.
+        updateCard = ui.hbox().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(14), ui.dp(8), ui.dp(8), ui.dp(8))
             background = ui.shape(p.surface, 16f, p.accent)
-            updateTitle = ui.text("", 14f, bold = true)
-            addView(updateTitle)
-            addView(ui.muted("Baixa do GitHub, confere o arquivo e abre o instalador do Android.", 12f), ui.lp(top = 4))
+            updateTitle = ui.text("", 14f, bold = true).apply { maxLines = 2 }
+            addView(updateTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             updateButton = ui.button("Atualizar", Ui.Kind.PRIMARY) { startUpdate() }
-            addView(updateButton, ui.lp(top = 10))
+            addView(updateButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(10) })
             visibility = View.GONE
         }
         content.addView(updateCard, ui.lp(top = 8))
 
-        // Enviar
-        val stage = ui.card(16)
-        stageEmpty = ui.vbox().apply {
-            addView(ui.text("Enviar", 17f, bold = true))
-            addView(ui.muted("Escolha o que enviar e para quais aparelhos.", 13f), ui.lp(top = 4))
-            val row = ui.hbox()
-            row.addView(ui.button("Arquivos", Ui.Kind.PRIMARY) { pickFiles(null) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(ui.button("Pasta", Ui.Kind.SECONDARY) { pickFolder() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(8) })
-            addView(row, ui.lp(top = 12))
+        // Grade de aparelhos
+        gridTitle = ui.text("Aparelhos", 14f, p.muted, true).apply { setPadding(ui.dp(4), ui.dp(16), 0, ui.dp(8)) }
+        content.addView(gridTitle)
+        gridBox = ui.vbox()
+        content.addView(gridBox)
+        addCard = ui.addDeviceCard { openAddRemote() }
+        emptyState = ui.vbox().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, ui.dp(24), 0, 0)
+            addView(RadarView(this@MainActivity, ui), LinearLayout.LayoutParams(ui.dp(168), ui.dp(168)))
+            addView(ui.text("Procurando aparelhos", 18f, bold = true).apply { gravity = Gravity.CENTER }, ui.lp(top = 12))
+            addView(ui.muted("Abra o RenanDrop no outro aparelho, na mesma rede Wi\u2011Fi.", 14f).apply { gravity = Gravity.CENTER }, ui.lp(top = 6))
+            addView(ui.button("Parear por nome ou IP", Ui.Kind.SECONDARY) { openAddRemote() }, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 20))
         }
-        sendPanel = SendPanel(ui, engine, onSent = ::sent, onPairFirst = { selectTab(0) })
-        stageFull = ui.vbox().apply {
-            val top = ui.hbox()
-            top.addView(ui.text("Enviar", 17f, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            top.addView(ui.button("Cancelar", Ui.Kind.GHOST) { clearStaged() })
-            addView(top)
-            addView(sendPanel.view, ui.lp(top = 8))
-            visibility = View.GONE
-        }
-        stage.addView(stageEmpty)
-        stage.addView(stageFull)
-        content.addView(stage, ui.lp(top = 12))
+        content.addView(emptyState)
 
-        // Abas
-        val tabs = ui.hbox().apply {
-            background = ui.shape(p.surface2, 14f)
-            setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4))
-        }
-        listOf("Aparelhos", "Transferências", "Histórico").forEachIndexed { i, name ->
-            val t = TextView(this).apply {
-                text = name
-                textSize = 13f
-                gravity = Gravity.CENTER
-                minHeight = ui.dp(40)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { selectTab(i) }
+        // Recentes: em andamento no topo, histórico abaixo, "Limpar" no fim
+        recentBox = ui.vbox()
+        content.addView(recentBox)
+        recentBox.addView(ui.text("Recentes", 14f, p.muted, true).apply { setPadding(ui.dp(4), ui.dp(24), 0, ui.dp(2)) })
+        val list = ui.vbox()
+        recentBox.addView(list)
+        recentList = KeyedList(list, { it.key }, { RecentRowView(ui, this) })
+        clearRecent = ui.button("Limpar", Ui.Kind.GHOST) {
+            confirm("Limpar os recentes?", "Isso apaga só a lista. Os arquivos recebidos continuam na pasta.", "Limpar", true) {
+                engine.clearFinished()
+                engine.clearHistory()
             }
-            tabViews.add(t)
-            tabs.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        content.addView(tabs, ui.lp(top = 16))
+        recentBox.addView(clearRecent, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 8))
 
-        buildDevices()
-        buildTransfers()
-        buildHistory()
-        content.addView(devicesBox, ui.lp(top = 8))
-        content.addView(transfersBox, ui.lp(top = 8))
-        content.addView(historyBox, ui.lp(top = 8))
+        // Botão flutuante "Enviar arquivos"
+        fab = ui.hbox().apply {
+            gravity = Gravity.CENTER
+            minimumHeight = ui.dp(56)
+            setPadding(ui.dp(20), 0, ui.dp(22), 0)
+            background = ui.ripple(ui.shape(p.accent, 28f))
+            elevation = ui.dpf(6f)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Enviar"
+            addView(ui.icon(Icon.SEND, p.onAccent, 22))
+            addView(ui.text("Enviar", 15f, p.onAccent, true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(10) })
+            setOnClickListener { chooseWhatToSend() }
+        }
+        root.addView(fab, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, ui.dp(16), ui.dp(16)) })
 
-        badge = ui.versionBadge(insets)
+        badge = ui.versionBadge(insets, Gravity.BOTTOM or Gravity.START)
         root.addView(badge)
-        selectTab(0)
+
+        sendPanel = SendPanel(
+            ui, engine, onSent = ::sent,
+            onPairFirst = {
+                closeSheet()
+                openAddRemote()
+            },
+            onAddFiles = { pickFiles(null, add = true) },
+            onAddFolder = { pickFolder(null, add = true) },
+        )
 
         root.setOnApplyWindowInsetsListener { _, w ->
             insets = Edge.rect(w)
             main.setPadding(insets.left, insets.top, insets.right, 0)
-            content.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(40) + insets.bottom)
+            content.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(112) + insets.bottom)
             overlay.setInsets(insets)
-            (badge.layoutParams as FrameLayout.LayoutParams).setMargins(0, 0, ui.dp(10) + insets.right, ui.dp(4) + insets.bottom)
+            (fab.layoutParams as FrameLayout.LayoutParams).setMargins(0, 0, ui.dp(16) + insets.right, ui.dp(16) + insets.bottom)
+            fab.requestLayout()
+            (badge.layoutParams as FrameLayout.LayoutParams).setMargins(ui.dp(10) + insets.left, 0, 0, ui.dp(4) + insets.bottom)
             badge.requestLayout()
             w
         }
         setContentView(root)
+    }
+
+    /** Etiqueta arredondada do cabeçalho. */
+    private fun chip(color: Int, bg: android.graphics.drawable.Drawable = ui.shape(ui.p.surface2, 99f)): TextView = ui.text("", 12f, color).apply {
+        setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5))
+        background = bg
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
     }
 
     private fun showUpdate(s: Updater.State) {
@@ -297,81 +331,6 @@ class MainActivity : Activity(), RowActions {
         } else Updater.install(this)
     }
 
-    private fun sectionTitle(s: String): TextView = ui.text(s, 13f, ui.p.muted, true).apply { setPadding(ui.dp(2), ui.dp(8), 0, ui.dp(2)) }
-
-    private fun buildDevices() {
-        devicesBox = ui.vbox()
-        devicesBox.addView(sectionTitle("Seus aparelhos"))
-        val paired = ui.vbox()
-        pairedEmpty = ui.muted("Nenhum aparelho pareado. Abra o RenanDrop no outro aparelho e toque em Parear.", 13f)
-        devicesBox.addView(pairedEmpty, ui.lp(top = 4))
-        devicesBox.addView(paired)
-        pairedList = KeyedList(paired, { it.id }, { PeerRowView(ui, this) })
-
-        devicesBox.addView(sectionTitle("Encontrados na rede").apply { setPadding(ui.dp(2), ui.dp(20), 0, ui.dp(2)) })
-        val near = ui.vbox()
-        nearbyEmpty = ui.muted("Procurando… Os dois aparelhos precisam estar na mesma rede Wi-Fi ou no mesmo Tailscale.", 13f)
-        devicesBox.addView(nearbyEmpty, ui.lp(top = 4))
-        devicesBox.addView(near)
-        nearbyList = KeyedList(near, { it.id }, { PeerRowView(ui, this) })
-        devicesBox.addView(ui.button("Procurar de novo", Ui.Kind.SECONDARY) { engine.rescan() }, ui.lp(top = 10))
-
-        val ts = ui.card(14)
-        ts.addView(ui.text("Fora de casa", 15f, bold = true))
-        tsText = ui.muted("", 13f)
-        ts.addView(tsText, ui.lp(top = 4))
-        ts.addView(ui.button("Adicionar por nome ou IP", Ui.Kind.SECONDARY) { openAddRemote() }, ui.lp(top = 10))
-        devicesBox.addView(ts, ui.lp(top = 20))
-    }
-
-    private fun buildTransfers() {
-        transfersBox = ui.vbox()
-        val head = ui.hbox()
-        head.addView(sectionTitle("Fila"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(ui.button("Limpar concluídas", Ui.Kind.GHOST) { engine.clearFinished() })
-        transfersBox.addView(head)
-        transfersEmpty = ui.muted("Nenhuma transferência. Envie algo ou aguarde um envio.", 13f)
-        transfersBox.addView(transfersEmpty, ui.lp(top = 4))
-        val list = ui.vbox()
-        transfersBox.addView(list)
-        transferList = KeyedList(list, { it.id }, { TransferRowView(ui, this) })
-    }
-
-    private fun buildHistory() {
-        historyBox = ui.vbox()
-        val head = ui.hbox()
-        head.addView(sectionTitle("Histórico"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(ui.button("Limpar", Ui.Kind.GHOST) {
-            confirm("Limpar o histórico?", "Isso apaga só a lista. Os arquivos recebidos continuam na pasta.", "Limpar", true) { engine.clearHistory() }
-        })
-        historyBox.addView(head)
-        historyEmpty = ui.muted("O que você enviar ou receber aparece aqui.", 13f)
-        historyBox.addView(historyEmpty, ui.lp(top = 4))
-        val list = ui.vbox()
-        historyBox.addView(list)
-        historyList = KeyedList(list, { it.id }, { HistoryRowView(ui, this) })
-    }
-
-    private fun selectTab(i: Int) {
-        tab = i.coerceIn(0, 2)
-        devicesBox.visibility = if (tab == 0) View.VISIBLE else View.GONE
-        transfersBox.visibility = if (tab == 1) View.VISIBLE else View.GONE
-        historyBox.visibility = if (tab == 2) View.VISIBLE else View.GONE
-        styleTabs()
-    }
-
-    private fun styleTabs() {
-        val active = snap?.active ?: 0
-        val names = listOf("Aparelhos", if (active > 0) "Transferências ($active)" else "Transferências", "Histórico")
-        tabViews.forEachIndexed { i, t ->
-            val sel = i == tab
-            t.text = names[i]
-            t.background = if (sel) ui.shape(ui.p.surface, 10f, ui.p.border) else null
-            t.setTextColor(if (sel) ui.p.text else ui.p.muted)
-            t.typeface = Typeface.create(Typeface.DEFAULT, if (sel) Typeface.BOLD else Typeface.NORMAL)
-        }
-    }
-
     // ───────────── Atualização por snapshot ─────────────
 
     private fun onSnapshot(s: Snapshot) {
@@ -380,32 +339,83 @@ class MainActivity : Activity(), RowActions {
             return
         }
         snap = s
-        val line = when {
-            s.error != null -> s.error
-            s.starting -> "Iniciando…"
-            !s.running -> "Serviço parado"
-            else -> "${s.settings.deviceName} · recebe em ${s.folder}"
-        }
-        ui.setIfChanged(status, line)
-        status.setTextColor(if (s.error != null) ui.p.bad else ui.p.muted)
-        pairedList.update(s.peers)
-        nearbyList.update(s.nearby)
-        ui.visible(pairedEmpty, s.peers.isEmpty())
-        ui.visible(nearbyEmpty, s.nearby.isEmpty())
-        ui.setIfChanged(tsText, tailscaleText(s.tailscale))
-        transferList.update(s.transfers)
-        ui.visible(transfersEmpty, s.transfers.isEmpty())
-        historyList.update(s.history)
-        ui.visible(historyEmpty, s.history.isEmpty())
-        styleTabs()
-        if (staged != null) sendPanel.render(s)
+        showStatus(s)
+        updateGrid(s)
+        ui.visible(tsChip, s.tailscale != TailscaleStatus.OK)
+        val recents = recentItems(s)
+        recentList.update(recents)
+        ui.visible(recentBox, recents.isNotEmpty())
+        ui.visible(clearRecent, recents.any { it is Recent.Past || (it is Recent.Live && it.t.finished) })
+        if (sheetLayer != null) sendPanel.render(s)
         syncAsk(s)
+    }
+
+    private fun showStatus(s: Snapshot) {
+        val sb = SpannableStringBuilder()
+        when {
+            s.error != null -> sb.append(s.error)
+            s.starting -> sb.append("Iniciando…")
+            !s.running -> sb.append("Serviço parado")
+            else -> {
+                sb.append("● ${s.settings.deviceName} · ${s.port}")
+                sb.setSpan(ForegroundColorSpan(ui.p.ok), 0, 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        if (status.text.toString() != sb.toString()) status.text = sb
+        status.setTextColor(if (s.error != null) ui.p.bad else ui.p.muted)
+    }
+
+    /** Grade de 2 colunas: pareados, depois encontrados, depois o cartão de parear. Os cartões são reaproveitados (um toque não se perde com o progresso). */
+    private fun updateGrid(s: Snapshot) {
+        val peers = (s.peers + s.nearby).distinctBy { it.id }
+        val moving = HashMap<String, TransferInfo>()
+        for (t in s.transfers) if (t.state == TransferState.SENDING || t.state == TransferState.RECEIVING) moving.putIfAbsent(t.peerId, t)
+        for (id in cards.keys.filter { k -> peers.none { it.id == k } }) cards.remove(id)
+        val views = ArrayList<View>()
+        for (p in peers) {
+            val card = cards.getOrPut(p.id) { DeviceCardView(ui, this) }
+            card.bind(p, moving[p.id])
+            views.add(card.view)
+        }
+        if (peers.isNotEmpty()) views.add(addCard)
+        if (views != gridViews) {
+            gridViews = views
+            gridBox.removeAllViews()
+            views.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+            views.chunked(2).forEachIndexed { i, pair ->
+                val row = ui.hbox().apply { gravity = Gravity.TOP }
+                pair.forEachIndexed { k, v ->
+                    row.addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (k == 0) marginEnd = ui.dp(5) else marginStart = ui.dp(5) })
+                }
+                if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = ui.dp(5) })
+                gridBox.addView(row, ui.lp(top = if (i == 0) 0 else 10))
+            }
+        }
+        ui.visible(emptyState, peers.isEmpty())
+        ui.visible(gridTitle, peers.isNotEmpty())
+        ui.visible(gridBox, peers.isNotEmpty())
     }
 
     // ───────────── Enviar ─────────────
 
-    private fun pickFiles(target: String?) {
+    /** Botão flutuante: pergunta se vai enviar arquivos ou uma pasta (a pasta também vai para vários aparelhos). */
+    private fun chooseWhatToSend() {
+        var layer: Overlay.Layer? = null
+        val close = { layer?.let { overlay.close(it) }; Unit }
+        val box = ui.vbox().apply {
+            background = ui.sheetShape()
+            setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(12))
+        }
+        box.addView(ui.text("O que enviar?", 18f, bold = true))
+        box.addView(ui.gap(8))
+        box.addView(ui.menuRow(Icon.SEND, "Arquivos") { close(); pickFiles(null) }, ui.lp(top = 4))
+        box.addView(ui.menuRow(Icon.FOLDER, "Pasta") { close(); pickFolder(null) }, ui.lp(top = 4))
+        layer = overlay.sheet(box) { close() }
+    }
+
+    private fun pickFiles(target: String?, add: Boolean = false) {
         pickTarget = target
+        addingToSheet = add
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
@@ -417,8 +427,9 @@ class MainActivity : Activity(), RowActions {
         }
     }
 
-    private fun pickFolder() {
-        pickTarget = null
+    private fun pickFolder(target: String?, add: Boolean = false) {
+        pickTarget = target
+        addingToSheet = add
         try {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE_SEND)
         } catch (_: Exception) {
@@ -430,6 +441,8 @@ class MainActivity : Activity(), RowActions {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        val adding = addingToSheet
+        addingToSheet = false
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
             REQ_FILES -> {
@@ -438,12 +451,12 @@ class MainActivity : Activity(), RowActions {
                 if (uris.isEmpty()) data.data?.let { uris.add(it) }
                 if (uris.isNotEmpty()) {
                     NodeService.keepGrants(this, uris)
-                    stage(Staged(uris), pickTarget)
+                    if (adding && sheetLayer != null) sendPanel.add(uris, null) else deliver(Staged(uris), pickTarget)
                 }
             }
             REQ_TREE_SEND -> data.data?.let {
                 NodeService.keepGrants(this, listOf(it))
-                stage(Staged(emptyList(), tree = it), null)
+                if (adding && sheetLayer != null) sendPanel.add(emptyList(), it) else deliver(Staged(emptyList(), listOf(it)), pickTarget)
             }
             REQ_TREE_SETTINGS -> data.data?.let {
                 persist(it, true)
@@ -462,23 +475,47 @@ class MainActivity : Activity(), RowActions {
         }
     }
 
-    private fun stage(s: Staged, target: String?) {
-        staged = s
-        sendPanel.bind(s, target)
-        snap?.let { sendPanel.render(it) }
-        stageEmpty.visibility = View.GONE
-        stageFull.visibility = View.VISIBLE
+    /** Com aparelho escolhido no cartão, envia direto; senão abre a folha "Enviar para…". */
+    private fun deliver(s: Staged, target: String?) {
+        if (target == null) return openSendSheet(s)
+        engine.send(s, listOf(target)) { err -> ui.toast(err ?: "Na fila de envio") }
     }
 
-    private fun clearStaged() {
-        staged = null
-        stageEmpty.visibility = View.VISIBLE
-        stageFull.visibility = View.GONE
+    private fun openSendSheet(s: Staged) {
+        sendPanel.bind(s, null)
+        snap?.let { sendPanel.render(it) }
+        if (sheetLayer != null) return
+        (sendPanel.view.parent as? ViewGroup)?.removeView(sendPanel.view)
+        val box = ui.vbox().apply {
+            background = ui.sheetShape()
+            setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(16))
+        }
+        val top = ui.hbox()
+        top.addView(ui.text("Enviar para…", 18f, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(ui.iconButton(Icon.CLOSE, "Fechar", ui.p.muted) { askCloseSheet() })
+        box.addView(top)
+        box.addView(sendPanel.view, ui.lp(top = 4))
+        box.addView(ui.button("Cancelar", Ui.Kind.GHOST) { closeSheet() }, ui.lp(top = 4))
+        sheetLayer = overlay.sheet(ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_NEVER; addView(box) }) { askCloseSheet() }
+    }
+
+    /** Fora, X e Voltar: com itens escolhidos, pergunta antes de descartar. "Cancelar" descarta direto. */
+    private fun askCloseSheet() {
+        if (sendPanel.hasItems) {
+            confirmDiscard("Descartar os itens?", "Os itens escolhidos para enviar serão tirados da lista.", "Continuar") { closeSheet() }
+        } else {
+            closeSheet()
+        }
+    }
+
+    private fun closeSheet() {
+        sheetLayer?.let { overlay.close(it) }
+        sheetLayer = null
     }
 
     private fun sent() {
-        clearStaged()
-        selectTab(1)
+        closeSheet()
+        scroll.smoothScrollTo(0, 0)
         ui.toast("Na fila de envio")
     }
 
@@ -503,34 +540,45 @@ class MainActivity : Activity(), RowActions {
         if (!Opener.launch(this, Opener.folder(e.saved), Opener.downloads())) ui.toast("Não foi possível abrir a pasta")
     }
 
+    /** Menu do aparelho (toque longo ou ⋯): folha com as ações. */
     override fun peerMenu(p: PeerRow) {
         var layer: Overlay.Layer? = null
         val close = { layer?.let { overlay.close(it) }; Unit }
-        val box = modalBox(p.name)
-        box.addView(ui.muted(if (p.online) "Online · ${routeLabel(p.route)}" else "Offline", 13f))
-        fun item(label: String, kind: Ui.Kind = Ui.Kind.SECONDARY, run: () -> Unit) =
-            box.addView(ui.button(label, kind) { close(); run() }, ui.lp(top = 8))
-        item("Enviar arquivos") { pickFiles(p.id) }
-        item("Pastas do PC") { openBrowse(p) }
-        item("Renomear") { openRename(p) }
-        var auto = p.autoAccept
-        val autoBtn = ui.button(autoLabel(auto), Ui.Kind.SECONDARY) {}
-        autoBtn.setOnClickListener {
-            auto = when (auto) { null -> true; true -> false; false -> null }
-            engine.setAutoAccept(p.id, auto)
-            autoBtn.text = autoLabel(auto)
+        val box = ui.vbox().apply {
+            background = ui.sheetShape()
+            setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(12))
         }
-        box.addView(autoBtn, ui.lp(top = 8))
-        if (p.manual) item("Esquecer o endereço") { engine.forgetRemote(p.id) }
-        item("Revogar pareamento", Ui.Kind.DANGER) {
+        box.addView(ui.text(p.name, 18f, bold = true))
+        box.addView(ui.muted(if (p.online) "Pronto · ${routeLabel(p.route)}" else "Fora da rede", 13f), ui.lp(top = 4))
+        fun item(icon: Icon?, label: String, color: Int = ui.p.text, run: () -> Unit) = box.addView(
+            ui.menuRow(icon, label, color) { close(); run() },
+            ui.lp(top = 4),
+        )
+        // Offline: cinza e sem ação, como o toque no cartão.
+        fun sendItem(icon: Icon, label: String, run: () -> Unit) {
+            if (p.online) return item(icon, label, run = run)
+            box.addView(ui.menuRow(icon, "$label · Fora da rede", ui.p.muted) { ui.toast("${p.name} está fora da rede") }, ui.lp(top = 4))
+        }
+        box.addView(ui.gap(8))
+        sendItem(Icon.SEND, "Enviar arquivos") { pickFiles(p.id) }
+        sendItem(Icon.FOLDER, "Enviar pasta") { pickFolder(p.id) }
+        if (showsPcFolders(p)) item(Icon.LAPTOP, "Pastas do PC") { openBrowse(p) }
+        item(null, "Renomear") { openRename(p) }
+        // Interruptor: ligado grava true, desligado grava false; sem regra própria mostra o valor da regra geral.
+        val effective = p.autoAccept ?: (snap?.settings?.autoAccept ?: false)
+        box.addView(
+            ui.switchRow("Aceitar sem perguntar", "Recebe deste aparelho sem pedir a sua resposta.", effective) { engine.setAutoAccept(p.id, it) },
+            ui.lp(top = 4),
+        )
+        if (p.manual) item(null, "Esquecer o endereço") { engine.forgetRemote(p.id) }
+        item(null, "Revogar pareamento", ui.p.bad) {
             confirm(
                 "Revogar ${p.name}?",
                 "Ele deixa de enviar e receber com este aparelho. Para voltar, é preciso parear de novo nos dois lados.",
                 "Revogar", true,
             ) { engine.unpair(p.id) }
         }
-        box.addView(ui.button("Fechar", Ui.Kind.GHOST) { close() }, ui.lp(top = 8))
-        layer = overlay.modal(box) { close() }
+        layer = overlay.sheet(ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_NEVER; addView(box) }) { close() }
     }
 
     /** Navega nas pastas que o PC liberou para este aparelho e baixa arquivos (só leitura). */
@@ -542,15 +590,10 @@ class MainActivity : Activity(), RowActions {
         layer = overlay.modal(box) { close() }
     }
 
-    private fun autoLabel(v: Boolean?) = when (v) {
-        null -> "Receber deste aparelho: padrão geral"
-        true -> "Receber deste aparelho: sem perguntar"
-        false -> "Receber deste aparelho: sempre perguntar"
-    }
-
     // ───────────── Modais ─────────────
 
     private fun modalBox(title: String): LinearLayout = ui.card(20).apply {
+        background = ui.shape(ui.p.surface, 20f, ui.p.border)
         addView(ui.text(title, 18f, bold = true).apply { setPadding(0, 0, 0, ui.dp(6)) })
     }
 
@@ -567,13 +610,18 @@ class MainActivity : Activity(), RowActions {
     }
 
     /** "Descartar alterações?" para qualquer camada com campos editados. */
-    private fun confirmDiscard(onDiscard: () -> Unit) {
+    private fun confirmDiscard(
+        title: String = "Descartar alterações?",
+        message: String = "O que você mudou ainda não foi salvo.",
+        keep: String = "Continuar editando",
+        onDiscard: () -> Unit,
+    ) {
         var layer: Overlay.Layer? = null
         val close = { layer?.let { overlay.close(it) }; Unit }
-        val box = modalBox("Descartar alterações?")
-        box.addView(ui.muted("O que você mudou ainda não foi salvo.", 14f))
+        val box = modalBox(title)
+        box.addView(ui.muted(message, 14f))
         val row = ui.hbox().apply { gravity = Gravity.END }
-        row.addView(ui.button("Continuar editando", Ui.Kind.GHOST) { close() })
+        row.addView(ui.button(keep, Ui.Kind.GHOST) { close() })
         row.addView(ui.button("Descartar", Ui.Kind.DANGER) { close(); onDiscard() }, ui.lp(w = -2).apply { marginStart = ui.dp(8) })
         box.addView(row, ui.lp(top = 16))
         layer = overlay.modal(box) { close() }
@@ -648,7 +696,7 @@ class MainActivity : Activity(), RowActions {
                         done = true
                         result.setTextColor(ui.p.ok)
                         result.text = "Encontrado: ${r.name} · ${routeLabel(r.route)}. " +
-                            if (r.paired) "Ele já está pareado e agora também é alcançado por este endereço." else "Ele aparece em \"Encontrados na rede\" para parear."
+                            if (r.paired) "Ele já está pareado e agora também é alcançado por este endereço." else "Ele aparece na grade de aparelhos: toque nele para parear."
                     }
                     is RemoteResult.Failed -> {
                         result.setTextColor(ui.p.bad)
@@ -760,7 +808,10 @@ class MainActivity : Activity(), RowActions {
             refresh()
         }
 
-        col.addView(ui.text("Ajustes", 20f, bold = true))
+        val titleRow = ui.hbox()
+        titleRow.addView(ui.text("Ajustes", 22f, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        titleRow.addView(ui.iconButton(Icon.CLOSE, "Fechar ajustes", ui.p.muted) { requestClose() }.apply { translationX = ui.dpf(12f) })
+        col.addView(titleRow)
 
         col.addView(label("Nome deste aparelho"), ui.lp(top = 20))
         val name = ui.input("Nome", saved.deviceName)
@@ -895,5 +946,29 @@ class MainActivity : Activity(), RowActions {
         private const val REQ_FILES = 11
         private const val REQ_TREE_SEND = 12
         private const val REQ_TREE_SETTINGS = 13
+    }
+}
+
+/** Radar do estado vazio: ícone de celular no meio e dois anéis sutis. */
+private class RadarView(ctx: android.content.Context, ui: Ui) : FrameLayout(ctx) {
+    private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = ui.dpf(1.5f)
+        color = ui.p.accent
+    }
+
+    init {
+        setWillNotDraw(false)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        addView(ui.iconCircle(Icon.PHONE, 64), LayoutParams(ui.dp(64), ui.dp(64), Gravity.CENTER))
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        ring.alpha = 56
+        c.drawCircle(cx, cy, width * 0.30f, ring)
+        ring.alpha = 28
+        c.drawCircle(cx, cy, width * 0.45f, ring)
     }
 }

@@ -6,6 +6,7 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import dev.renandrop.protocol.DEFAULT_PORT
 import dev.renandrop.protocol.Direction
 import dev.renandrop.protocol.Node
 import dev.renandrop.protocol.NodeConfig
@@ -54,6 +55,8 @@ data class Snapshot(
     val pair: PairPromptView?,
     val offers: List<OfferView>,
     val tailscale: TailscaleStatus,
+    /** Porta em que o nó escuta de fato (pode ser uma das seguintes à padrão se ela estava ocupada). */
+    val port: Int = DEFAULT_PORT,
 ) {
     val anyOnline: Boolean get() = peers.any { it.online }
     val active: Int get() = transfers.count { !it.finished }
@@ -582,7 +585,7 @@ class Engine(private val app: Context) {
             return Snapshot(
                 running = n != null, starting = starting, error = error, settings = settings,
                 folder = folderLabel(rt, settings.recvTreeName), peers = peers, nearby = nearby, transfers = transfers,
-                history = history.all(), pair = pair, offers = offers.values.toList(), tailscale = tailscale,
+                history = history.all(), pair = pair, offers = offers.values.toList(), tailscale = tailscale, port = n?.port ?: DEFAULT_PORT,
             )
         }
     }
