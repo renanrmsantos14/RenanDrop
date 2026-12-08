@@ -151,7 +151,7 @@ class DayRowView(private val ui: Ui) : RowView<Recent>(
 }
 
 /**
- * Cartão de "Recentes" em dois andares. Em cima: ícone do tipo (ou a miniatura do arquivo recebido), nome e a linha de sentido ("Recebido de…"). Embaixo, em
+ * Cartão de "Recentes" em dois andares. Em cima: ícone do tipo (ou a miniatura do arquivo recebido), nome e a linha de sentido ("Recebido de…"); tocar ali abre o arquivo recebido. Embaixo, em
  * linha própria, o que dá para fazer: Cancelar, Abrir, Ver na pasta, Tentar de novo, Enviar de novo e Detalhes.
  */
 class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<Recent>(ui.vbox().apply { layoutParams = ui.lp(top = 8) }) {
@@ -165,6 +165,7 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
     private val reason = ui.text("", 13f)
     private val details = ui.muted("", 12f).apply { setTextIsSelectable(true) }
     private val actions = ui.hbox()
+    private val top = ui.hbox().apply { gravity = Gravity.TOP }
     private var item: Recent? = null
     private var shown: String? = null
     private var expanded = false
@@ -176,7 +177,12 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
         // A miniatura segue os cantos redondos do fundo.
         badgeBox.clipToOutline = true
         badgeBox.addView(thumb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val top = ui.hbox().apply { gravity = Gravity.TOP }
+        // Tocar na miniatura ou no nome abre o arquivo recebido, igual ao botão "Abrir".
+        top.background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(if (ui.p.dark) 0x33FFFFFF else 0x22000000), null, ui.shape(Color.WHITE, 10f),
+        )
+        top.setOnClickListener { (item as? Recent.Past)?.e?.let { act.open(it) } }
+        top.isClickable = false
         top.addView(badgeBox, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
         val col = ui.vbox().apply {
             addView(title)
@@ -248,6 +254,8 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
         if (full != shown) {
             shown = full
             buildActions(key, hasDetails)
+            top.isClickable = key == "open+show"
+            top.isFocusable = top.isClickable
             // Falha: contorno avermelhado, para achar de relance o que não chegou.
             view.background = ui.shape(ui.p.surface, 14f, if (fail != null) (ui.p.bad and 0x00FFFFFF) or (0x99 shl 24) else ui.p.border)
         }
