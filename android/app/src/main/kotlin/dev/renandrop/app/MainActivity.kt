@@ -265,10 +265,12 @@ class MainActivity : Activity(), RowActions {
         }
         recentBox.addView(clearRecent, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 8))
 
-        // Botão flutuante "Enviar arquivos"
+        // Botão flutuante "Enviar arquivos": inteiro no topo; ao rolar, fica só o ícone para não cobrir os cartões.
+        val fabLabel = ui.text("Enviar", 15f, p.onAccent, true)
         fab = ui.hbox().apply {
             gravity = Gravity.CENTER
             minimumHeight = ui.dp(56)
+            minimumWidth = ui.dp(56)
             setPadding(ui.dp(20), 0, ui.dp(22), 0)
             background = ui.ripple(ui.shape(p.accent, 28f))
             elevation = ui.dpf(6f)
@@ -276,8 +278,15 @@ class MainActivity : Activity(), RowActions {
             isFocusable = true
             contentDescription = "Enviar"
             addView(ui.icon(Icon.SEND, p.onAccent, 22))
-            addView(ui.text("Enviar", 15f, p.onAccent, true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(10) })
+            addView(fabLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(10) })
             setOnClickListener { chooseWhatToSend() }
+        }
+        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            val full = y < ui.dp(24)
+            if (full != (fabLabel.visibility == View.VISIBLE)) {
+                ui.visible(fabLabel, full)
+                fab.setPadding(ui.dp(if (full) 20 else 17), 0, ui.dp(if (full) 22 else 17), 0)
+            }
         }
         root.addView(fab, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, ui.dp(16), ui.dp(16)) })
 
