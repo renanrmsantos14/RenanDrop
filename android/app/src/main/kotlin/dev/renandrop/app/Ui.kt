@@ -170,14 +170,16 @@ class Ui(val ctx: Context, val p: Palette) {
             addView(text(label, 15f))
             if (hint != null) addView(muted(hint, 12f).apply { setPadding(0, dp(2), 0, 0) })
         }
-        addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(12) })
         addView(
             Switch(ctx).apply {
+                contentDescription = label
                 isChecked = checked
                 thumbTintList = ColorStateList.valueOf(if (checked) p.accent else p.muted)
-                trackTintList = ColorStateList.valueOf(p.border)
+                trackTintList = ColorStateList.valueOf(if (checked) p.accentSoft else p.border)
                 setOnCheckedChangeListener { b, v ->
                     (b as Switch).thumbTintList = ColorStateList.valueOf(if (v) p.accent else p.muted)
+                    b.trackTintList = ColorStateList.valueOf(if (v) p.accentSoft else p.border)
                     onChange(v)
                 }
             },

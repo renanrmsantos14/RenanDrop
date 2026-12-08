@@ -474,6 +474,7 @@ class MainActivity : Activity(), RowActions {
     // ───────────── Modais ─────────────
 
     private fun modalBox(title: String): LinearLayout = ui.card(20).apply {
+        background = ui.shape(ui.p.surface, 20f, ui.p.border)
         addView(ui.text(title, 18f, bold = true).apply { setPadding(0, 0, 0, ui.dp(6)) })
     }
 
@@ -683,7 +684,10 @@ class MainActivity : Activity(), RowActions {
             refresh()
         }
 
-        col.addView(ui.text("Ajustes", 20f, bold = true))
+        val titleRow = ui.hbox()
+        titleRow.addView(ui.text("Ajustes", 22f, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        titleRow.addView(ui.iconButton(Icon.CLOSE, "Fechar ajustes", ui.p.muted) { requestClose() }.apply { translationX = ui.dpf(12f) })
+        col.addView(titleRow)
 
         col.addView(label("Nome deste aparelho"), ui.lp(top = 20))
         val name = ui.input("Nome", saved.deviceName)
