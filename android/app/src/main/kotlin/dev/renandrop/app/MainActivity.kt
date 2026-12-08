@@ -78,6 +78,8 @@ class MainActivity : Activity(), RowActions {
 
     // ajustes
     private var settingsLayer: Overlay.Layer? = null
+    private var settingsScroll: ScrollView? = null
+    private var settingsRefresh: (() -> Unit)? = null
     private var onFolderPicked: ((String, String) -> Unit)? = null
 
     private val listener: (Snapshot) -> Unit = { onSnapshot(it) }
@@ -98,6 +100,18 @@ class MainActivity : Activity(), RowActions {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         handleIntent(intent)
+        // Trocar o tema recria a tela: os Ajustes voltam abertos, no mesmo ponto da rolagem.
+        if (savedInstanceState?.getBoolean(STATE_SETTINGS) == true) {
+            openSettings()
+            val y = savedInstanceState.getInt(STATE_SETTINGS_Y)
+            settingsScroll?.let { sc -> sc.post { sc.scrollTo(0, y) } }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_SETTINGS, settingsLayer != null)
+        outState.putInt(STATE_SETTINGS_Y, settingsScroll?.scrollY ?: 0)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -114,6 +128,11 @@ class MainActivity : Activity(), RowActions {
             dismissed.clear()
             snap?.let { syncAsk(it) }
             i.removeExtra(EXTRA_TAB)
+        }
+        if (BuildConfig.DEBUG && i.getBooleanExtra(EXTRA_SEED, false)) {
+            // Provas de tela no emulador do CI: o histórico de lá nasce vazio.
+            i.removeExtra(EXTRA_SEED)
+            engine.seedHistory(sampleHistory(System.currentTimeMillis()))
         }
         if (i.getBooleanExtra(EXTRA_SEND, false)) {
             i.removeExtra(EXTRA_SEND)
@@ -237,7 +256,7 @@ class MainActivity : Activity(), RowActions {
         recentBox.addView(ui.text("Recentes", 14f, p.muted, true).apply { setPadding(ui.dp(4), ui.dp(24), 0, ui.dp(2)) })
         val list = ui.vbox()
         recentBox.addView(list)
-        recentList = KeyedList(list, { it.key }, { RecentRowView(ui, this) })
+        recentList = KeyedList(list, { it.key }, { if (it is Recent.Day) DayRowView(ui) else RecentRowView(ui, this) })
         clearRecent = ui.button("Limpar", Ui.Kind.GHOST) {
             confirm("Limpar os recentes?", "Isso apaga só a lista. Os arquivos recebidos continuam na pasta.", "Limpar", true) {
                 engine.clearFinished()
@@ -348,6 +367,7 @@ class MainActivity : Activity(), RowActions {
         ui.visible(recentBox, recents.isNotEmpty())
         ui.visible(clearRecent, recents.any { it is Recent.Past || (it is Recent.Live && it.t.finished) })
         if (sheetLayer != null) sendPanel.render(s)
+        settingsRefresh?.invoke()
         syncAsk(s)
     }
 
@@ -540,6 +560,16 @@ class MainActivity : Activity(), RowActions {
 
     override fun retry(t: TransferInfo) = engine.retry(t.id)
 
+    /** O envio falhou e o app foi fechado: os arquivos não ficaram guardados, então abre a escolha já com o mesmo aparelho. */
+    override fun sendAgain(e: HistoryEntry) {
+        val p = snap?.peers?.firstOrNull { it.paired && it.name == e.peer }
+        when {
+            p == null -> ui.toast("${e.peer} não está mais pareado")
+            !p.online -> ui.toast("${e.peer} está fora da rede")
+            else -> sendTo(p)
+        }
+    }
+
     override fun open(e: HistoryEntry) {
         if (!Opener.launch(this, Opener.open(e.saved))) ui.toast("Nenhum app consegue abrir este arquivo")
     }
@@ -605,16 +635,16 @@ class MainActivity : Activity(), RowActions {
         addView(ui.text(title, 18f, bold = true).apply { setPadding(0, 0, 0, ui.dp(6)) })
     }
 
-    private fun confirm(title: String, message: String, ok: String, danger: Boolean, onOk: () -> Unit) {
+    private fun confirm(title: String, message: String, ok: String, danger: Boolean, onCancel: () -> Unit = {}, onOk: () -> Unit) {
         var layer: Overlay.Layer? = null
         val close = { layer?.let { overlay.close(it) }; Unit }
         val box = modalBox(title)
         box.addView(ui.muted(message, 14f))
         val row = ui.hbox().apply { gravity = Gravity.END }
-        row.addView(ui.button("Cancelar", Ui.Kind.GHOST) { close() })
+        row.addView(ui.button("Cancelar", Ui.Kind.GHOST) { close(); onCancel() })
         row.addView(ui.button(ok, if (danger) Ui.Kind.DANGER else Ui.Kind.PRIMARY) { close(); onOk() }, ui.lp(w = -2).apply { marginStart = ui.dp(8) })
         box.addView(row, ui.lp(top = 16))
-        layer = overlay.modal(box) { close() }
+        layer = overlay.modal(box) { close(); onCancel() }
     }
 
     /** "Descartar alterações?" para qualquer camada com campos editados. */
@@ -635,30 +665,7 @@ class MainActivity : Activity(), RowActions {
         layer = overlay.modal(box) { close() }
     }
 
-    private fun openRename(p: PeerRow) {
-        var layer: Overlay.Layer? = null
-        val close = { layer?.let { overlay.close(it) }; Unit }
-        val box = modalBox("Renomear aparelho")
-        val field = ui.input("Nome", p.name)
-        box.addView(field, ui.lp(top = 8))
-        val save = ui.button("Salvar", Ui.Kind.PRIMARY) {
-            engine.rename(p.id, field.text.toString())
-            close()
-        }
-        fun dirty() = field.text.toString().trim() != p.name
-        fun refresh() {
-            val on = dirty() && field.text.toString().isNotBlank()
-            save.isEnabled = on
-            save.alpha = if (on) 1f else 0.5f
-        }
-        field.addTextChangedListener(watcher { refresh() })
-        val row = ui.hbox().apply { gravity = Gravity.END }
-        row.addView(ui.button("Cancelar", Ui.Kind.GHOST) { if (dirty()) confirmDiscard { close() } else close() })
-        row.addView(save, ui.lp(w = -2).apply { marginStart = ui.dp(8) })
-        box.addView(row, ui.lp(top = 16))
-        refresh()
-        layer = overlay.modal(box) { if (dirty()) confirmDiscard { close() } else close() }
-    }
+    private fun openRename(p: PeerRow) = editText("Renomear aparelho", "Nome", p.name) { engine.rename(p.id, it) }
 
     private fun openAddRemote() {
         var layer: Overlay.Layer? = null
@@ -781,182 +788,240 @@ class MainActivity : Activity(), RowActions {
 
     // ───────────── Ajustes ─────────────
 
+    /**
+     * Ajustes em tela cheia: cada mudança vale na hora, sem Salvar. O que reinicia o serviço (nome, receber sem perguntar,
+     * conexões) pede confirmação quando há transferência em andamento; recusado, o controle volta ao valor de antes.
+     */
     private fun openSettings() {
         if (settingsLayer != null) return
-        val saved = engine.snapshot.settings
-        var draft = saved
-        var saving = false
-        val panel = ui.vbox().apply { setBackgroundColor(ui.p.surface) }
-        val scroll = ScrollView(this).apply { isFillViewport = false; overScrollMode = View.OVER_SCROLL_NEVER }
-        val col = ui.vbox().apply { setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(16)) }
-        scroll.addView(col)
-        panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        val save = ui.button("Salvar", Ui.Kind.PRIMARY) {}
-        val cancel = ui.button("Cancelar", Ui.Kind.GHOST) {}
-        fun dirty() = draft != saved
+        var current = engine.snapshot.settings
+        val updaters = ArrayList<() -> Unit>()
+        // Com o "Reiniciar o serviço?" aberto, o controle fica como a pessoa deixou até ela responder.
+        var asking = false
         fun refresh() {
-            val on = dirty() && !saving && draft.deviceName.isNotBlank()
-            save.isEnabled = on
-            save.alpha = if (on) 1f else 0.5f
-            save.text = if (saving) "Salvando…" else "Salvar"
-            cancel.isEnabled = !saving
+            if (!asking) updaters.forEach { it() }
         }
         fun closeIt() {
             settingsLayer?.let { overlay.close(it) }
             settingsLayer = null
+            settingsScroll = null
+            settingsRefresh = null
             onFolderPicked = null
         }
-        fun requestClose() {
-            if (saving) return
-            if (dirty()) confirmDiscard { closeIt() } else closeIt()
-        }
-        fun change(d: AppSettings) {
-            draft = d
-            refresh()
-        }
-
-        val titleRow = ui.hbox()
-        titleRow.addView(ui.text("Ajustes", 22f, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        titleRow.addView(ui.iconButton(Icon.CLOSE, "Fechar ajustes", ui.p.muted) { requestClose() }.apply { translationX = ui.dpf(12f) })
-        col.addView(titleRow)
-
-        col.addView(label("Nome deste aparelho"), ui.lp(top = 20))
-        val name = ui.input("Nome", saved.deviceName)
-        name.addTextChangedListener(watcher { change(draft.copy(deviceName = name.text.toString().trim())) })
-        col.addView(name, ui.lp(top = 6))
-
-        col.addView(label("Onde salvar o que chega"), ui.lp(top = 20))
-        val folder = ui.text(folderLabel(recvTarget(saved.recvTree, true), saved.recvTreeName), 15f)
-        col.addView(folder, ui.lp(top = 6))
-        val folderRow = ui.hbox()
-        val useDownloads = ui.button("Usar Downloads", Ui.Kind.GHOST) {}
-        fun showFolder() {
-            ui.setIfChanged(folder, folderLabel(recvTarget(draft.recvTree, true), draft.recvTreeName))
-            useDownloads.visibility = if (draft.recvTree != null) View.VISIBLE else View.GONE
-        }
-        useDownloads.setOnClickListener {
-            change(draft.copy(recvTree = null, recvTreeName = null))
-            showFolder()
-        }
-        folderRow.addView(ui.button("Escolher pasta", Ui.Kind.SECONDARY) {
-            onFolderPicked = { uri, n ->
-                change(draft.copy(recvTree = uri, recvTreeName = n))
-                showFolder()
+        fun change(next: AppSettings) {
+            if (next == current) return
+            fun go() {
+                current = next
+                engine.applySettings(next) {}
+                refresh()
             }
+            val active = engine.snapshot.active
+            if (current.needsNodeRestart(next) && active > 0) {
+                asking = true
+                confirm(
+                    "Reiniciar o serviço?",
+                    "Há $active transferência(s) em andamento. Elas serão interrompidas; os envios podem ser retomados depois.",
+                    "Reiniciar", true, onCancel = { asking = false; refresh() },
+                ) { asking = false; go() }
+            } else go()
+        }
+
+        val page = ui.vbox()
+        val bar = ui.hbox().apply { setPadding(ui.dp(4), ui.dp(4), ui.dp(16), ui.dp(4)) }
+        bar.addView(ui.iconButton(Icon.BACK, "Voltar") { closeIt() })
+        bar.addView(ui.text("Ajustes", 20f, bold = true), ui.lp(w = -2).apply { marginStart = ui.dp(4) })
+        page.addView(bar)
+        val scroll = ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_NEVER }
+        val col = ui.vbox().apply { setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(24)) }
+        scroll.addView(col)
+        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        fun group(title: String): LinearLayout {
+            col.addView(ui.text(title.uppercase(), 12f, ui.p.accent, true).apply {
+                letterSpacing = 0.06f
+                setPadding(ui.dp(4), ui.dp(20), 0, ui.dp(8))
+            })
+            return ui.card(0).also { col.addView(it) }
+        }
+        /** Linha de um grupo: título, ajuda embaixo e o controle à direita. Devolve o texto de ajuda, para atualizar. */
+        fun row(box: LinearLayout, title: String, hint: String, end: View?, onClick: (() -> Unit)?): TextView {
+            if (box.childCount > 0) {
+                box.addView(
+                    View(this).apply { setBackgroundColor(ui.p.border) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, ui.dp(1))).apply { marginStart = ui.dp(16) },
+                )
+            }
+            val sub = ui.muted(hint, 13f).apply { setPadding(0, ui.dp(3), 0, 0) }
+            val line = ui.hbox().apply {
+                minimumHeight = ui.dp(56)
+                setPadding(ui.dp(16), ui.dp(10), ui.dp(if (onClick != null && end == null) 12 else 8), ui.dp(10))
+                val texts = ui.vbox().apply {
+                    addView(ui.text(title, 15f))
+                    addView(sub)
+                }
+                addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(12) })
+                if (end != null) addView(end) else if (onClick != null) addView(ui.icon(Icon.CHEVRON, ui.p.muted, 18))
+                if (onClick != null) {
+                    isClickable = true
+                    isFocusable = true
+                    background = ui.ripple(ui.shape(android.graphics.Color.TRANSPARENT, 14f))
+                    setOnClickListener { onClick() }
+                }
+            }
+            box.addView(line)
+            return sub
+        }
+        fun toggle(box: LinearLayout, title: String, hint: String, get: (AppSettings) -> Boolean, set: (AppSettings, Boolean) -> AppSettings): TextView {
+            var silent = false
+            val sw = ui.switch(title, get(current)) { if (!silent) change(set(current, it)) }
+            updaters.add {
+                silent = true
+                sw.isChecked = get(current)
+                silent = false
+            }
+            return row(box, title, hint, sw) { sw.toggle() }
+        }
+
+        // Este aparelho
+        val device = group("Este aparelho")
+        val nameSub = row(device, "Nome", current.deviceName, null) {
+            editText("Nome deste aparelho", "Nome", current.deviceName) { change(current.copy(deviceName = it)) }
+        }
+        updaters.add { ui.setIfChanged(nameSub, current.deviceName) }
+        fun pickRecvFolder() {
+            onFolderPicked = { uri, n -> change(current.copy(recvTree = uri, recvTreeName = n)) }
             try {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE_SETTINGS)
             } catch (_: Exception) {
                 ui.toast("Não foi possível abrir o seletor de pastas")
             }
-        })
-        folderRow.addView(useDownloads, ui.lp(w = -2).apply { marginStart = ui.dp(8) })
-        col.addView(folderRow, ui.lp(top = 8))
-        showFolder()
+        }
+        fun folderText() = folderLabel(recvTarget(current.recvTree, true), current.recvTreeName)
+        val folderSub = row(device, "Pasta de recebimento", folderText(), null) {
+            if (current.recvTree == null) pickRecvFolder()
+            else {
+                var layer: Overlay.Layer? = null
+                val close = { layer?.let { overlay.close(it) }; Unit }
+                val box = modalBox("Pasta de recebimento")
+                box.addView(ui.menuRow(Icon.FOLDER, "Escolher outra pasta") { close(); pickRecvFolder() })
+                box.addView(ui.menuRow(Icon.DOWN, "Usar Downloads/RenanDrop") { close(); change(current.copy(recvTree = null, recvTreeName = null)) })
+                layer = overlay.modal(box) { close() }
+            }
+        }
+        updaters.add { ui.setIfChanged(folderSub, folderText()) }
 
-        col.addView(label("Tema"), ui.lp(top = 20))
+        // Recebimento
+        val recv = group("Recebimento")
+        toggle(recv, "Receber sem perguntar", "De aparelhos pareados. Cada aparelho pode ter a sua regra.", { it.autoAccept }) { s, v -> s.copy(autoAccept = v) }
+        toggle(recv, "Iniciar com o aparelho", "Deixa o RenanDrop pronto para receber depois de reiniciar.", { it.boot }) { s, v -> s.copy(boot = v) }
+
+        // Rede
+        val net = group("Rede")
+        val tsSub = toggle(net, "Usar Tailscale", tailscaleText(engine.snapshot.tailscale), { it.tailscale }) { s, v -> s.copy(tailscale = v) }
+        updaters.add { ui.setIfChanged(tsSub, tailscaleText(engine.snapshot.tailscale)) }
+        val lanes = ui.text(current.lanes.toString(), 16f, bold = true).apply { gravity = Gravity.CENTER; minWidth = ui.dp(32) }
+        val stepper = ui.hbox().apply {
+            fun step(sign: String, desc: String, d: Int) = addView(
+                ui.button(sign, Ui.Kind.SECONDARY) { change(current.copy(lanes = (current.lanes + d).coerceIn(1, 8))) }.apply {
+                    contentDescription = desc
+                    setPadding(0, 0, 0, 0)
+                },
+                LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)),
+            )
+            step("−", "Menos conexões", -1)
+            addView(lanes)
+            step("+", "Mais conexões", 1)
+        }
+        row(net, "Conexões paralelas", "Mais conexões aproveitam redes rápidas. 4 funciona bem na maioria.", stepper, null)
+        updaters.add { ui.setIfChanged(lanes, current.lanes.toString()) }
+
+        // Aparência
+        val look = group("Aparência")
+        look.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(14))
+        look.addView(ui.text("Tema", 15f))
         val themeRow = ui.hbox()
         val themeButtons = ThemeMode.entries.map { m ->
-            ui.button(m.label, Ui.Kind.SECONDARY) {}.apply {
+            ui.button(m.label, Ui.Kind.SECONDARY) { change(current.copy(theme = m)) }.apply {
                 setPadding(ui.dp(4), 0, ui.dp(4), 0)
                 maxLines = 1
                 setAutoSizeTextTypeUniformWithConfiguration(11, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             }.also { b -> themeRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (m != ThemeMode.AUTO) marginStart = ui.dp(6) }) }
         }
-        fun styleThemes() {
-            ThemeMode.entries.forEachIndexed { i, m ->
-                val sel = draft.theme == m
-                themeButtons[i].background = ui.shape(if (sel) ui.p.accent else ui.p.surface2, 12f, if (sel) ui.p.accent else ui.p.border)
-                themeButtons[i].setTextColor(if (sel) ui.p.onAccent else ui.p.text)
-            }
-        }
-        ThemeMode.entries.forEachIndexed { i, m ->
-            themeButtons[i].setOnClickListener {
-                change(draft.copy(theme = m))
-                styleThemes()
-            }
+        fun styleThemes() = ThemeMode.entries.forEachIndexed { i, m ->
+            val sel = current.theme == m
+            themeButtons[i].background = ui.ripple(ui.shape(if (sel) ui.p.accent else ui.p.surface2, 12f, if (sel) ui.p.accent else ui.p.border))
+            themeButtons[i].setTextColor(if (sel) ui.p.onAccent else ui.p.text)
+            themeButtons[i].isSelected = sel
         }
         styleThemes()
-        col.addView(themeRow, ui.lp(top = 6))
+        updaters.add { styleThemes() }
+        look.addView(themeRow, ui.lp(top = 10))
 
-        col.addView(ui.switchRow("Receber sem perguntar", "De aparelhos pareados. Cada aparelho pode ter a sua regra.", saved.autoAccept) { change(draft.copy(autoAccept = it)) }, ui.lp(top = 16))
-        col.addView(ui.switchRow("Iniciar com o aparelho", "Deixa o RenanDrop pronto para receber depois de reiniciar.", saved.boot) { change(draft.copy(boot = it)) }, ui.lp(top = 4))
-        col.addView(ui.switchRow("Usar Tailscale", tailscaleText(engine.snapshot.tailscale), saved.tailscale) { change(draft.copy(tailscale = it)) }, ui.lp(top = 4))
-
-        col.addView(label("Conexões paralelas"), ui.lp(top = 20))
-        val lanesRow = ui.hbox()
-        val lanes = ui.text(saved.lanes.toString(), 18f, bold = true).apply { gravity = Gravity.CENTER; minWidth = ui.dp(40) }
-        fun step(d: Int) {
-            val n = (draft.lanes + d).coerceIn(1, 8)
-            lanes.text = n.toString()
-            change(draft.copy(lanes = n))
-        }
-        lanesRow.addView(ui.button("−", Ui.Kind.SECONDARY) { step(-1) })
-        lanesRow.addView(lanes)
-        lanesRow.addView(ui.button("+", Ui.Kind.SECONDARY) { step(1) })
-        col.addView(lanesRow, ui.lp(top = 6))
-        col.addView(ui.muted("Mais conexões aproveitam melhor redes rápidas. 4 funciona bem na maioria.", 12f), ui.lp(top = 6))
-
-        val pm = getSystemService(PowerManager::class.java)
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-            col.addView(label("Bateria"), ui.lp(top = 20))
-            col.addView(ui.muted("Sem restrição, o Android não suspende o RenanDrop em segundo plano.", 12f), ui.lp(top = 4))
-            col.addView(
-                ui.button("Permitir sem restrição", Ui.Kind.SECONDARY) {
+        // Bateria: só enquanto o sistema restringe o app em segundo plano
+        if (!getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
+            row(group("Bateria"), "Permitir sem restrição", "Assim o Android não suspende o RenanDrop em segundo plano.", null) {
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
                     try {
-                        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                     } catch (_: Exception) {
-                        try {
-                            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        } catch (_: Exception) {
-                            ui.toast("Não foi possível abrir as configurações de bateria")
-                        }
+                        ui.toast("Não foi possível abrir as configurações de bateria")
                     }
-                },
-                ui.lp(top = 8),
-            )
-        }
-
-        val footer = ui.hbox().apply {
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12))
-            background = ui.shape(ui.p.surface, 0f)
-        }
-        cancel.setOnClickListener { requestClose() }
-        footer.addView(cancel)
-        footer.addView(save, ui.lp(w = -2).apply { marginStart = ui.dp(8) })
-        panel.addView(footer)
-
-        fun doSave() {
-            saving = true
-            refresh()
-            engine.applySettings(draft) {
-                saving = false
-                closeIt()
-                ui.toast("Ajustes salvos")
+                }
             }
         }
-        save.setOnClickListener {
-            val active = engine.snapshot.active
-            if (saved.needsNodeRestart(draft) && active > 0) {
-                confirm(
-                    "Reiniciar o serviço?",
-                    "Há $active transferência(s) em andamento. Elas serão interrompidas; os envios podem ser retomados depois.",
-                    "Salvar e reiniciar", false,
-                ) { doSave() }
-            } else doSave()
-        }
-        refresh()
-        settingsLayer = overlay.drawer(panel) { requestClose() }
+
+        // A versão da tela principal fica coberta por esta página.
+        col.addView(
+            ui.muted(Format.buildLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILT_AT), 11f).apply { gravity = Gravity.CENTER; alpha = 0.8f },
+            ui.lp(top = 24),
+        )
+
+        settingsScroll = scroll
+        settingsRefresh = { refresh() }
+        settingsLayer = overlay.page(page) { closeIt() }
     }
 
-    private fun label(s: String): TextView = ui.text(s, 13f, ui.p.muted, true)
+    /** Diálogo de um campo de texto: Cancelar e OK; com texto mudado, fechar pergunta se descarta. */
+    private fun editText(title: String, hint: String, value: String, onOk: (String) -> Unit) {
+        var layer: Overlay.Layer? = null
+        val close = { layer?.let { overlay.close(it) }; Unit }
+        val box = modalBox(title)
+        val field = ui.input(hint, value)
+        box.addView(field, ui.lp(top = 8))
+        fun text() = field.text.toString().trim()
+        fun dirty() = text() != value
+        val ok = ui.button("OK", Ui.Kind.PRIMARY) {
+            close()
+            onOk(text())
+        }
+        fun refresh() {
+            val on = dirty() && text().isNotEmpty()
+            ok.isEnabled = on
+            ok.alpha = if (on) 1f else 0.5f
+        }
+        field.addTextChangedListener(watcher { refresh() })
+        fun requestClose() = if (dirty()) confirmDiscard { close() } else close()
+        val row = ui.hbox().apply { gravity = Gravity.END }
+        row.addView(ui.button("Cancelar", Ui.Kind.GHOST) { requestClose() })
+        row.addView(ok, ui.lp(w = -2).apply { marginStart = ui.dp(8) })
+        box.addView(row, ui.lp(top = 16))
+        refresh()
+        layer = overlay.modal(box) { requestClose() }
+    }
+
 
     companion object {
         /** Fica fora da instância: a troca de tema recria a tela e não pode perder o aviso de "Entregue". */
         private val deliveries = DeliveryWatch()
         const val EXTRA_TAB = "tab"
         const val EXTRA_SEND = "send"
+
+        /** Só em build de depuração: troca o histórico por exemplos (provas de tela do CI). */
+        const val EXTRA_SEED = "seed"
+        private const val STATE_SETTINGS = "settings"
+        private const val STATE_SETTINGS_Y = "settingsY"
         private const val REQ_FILES = 11
         private const val REQ_TREE_SEND = 12
         private const val REQ_TREE_SETTINGS = 13

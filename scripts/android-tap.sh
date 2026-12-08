@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Toca no centro da view com o content-desc dado (o emulator-runner roda cada linha num sh à parte).
+# Toca no centro da view com o content-desc (ou o texto) dado (o emulator-runner roda cada linha num sh à parte).
 # Guarda o dump em smoke/ui.xml para diagnóstico. Roda no CI, dentro do emulador.
 set -euo pipefail
 mkdir -p smoke
@@ -13,7 +13,7 @@ try:
 except ET.ParseError:
     sys.exit(1)
 for n in nodes:
-    if n.get("content-desc") == sys.argv[1]:
+    if sys.argv[1] in (n.get("content-desc"), n.get("text")):
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
         print((x1 + x2) // 2, (y1 + y2) // 2)
         break

@@ -103,6 +103,29 @@ class Ui(val ctx: Context, val p: Palette) {
         setOnClickListener { onClick() }
     }
 
+    /** Botão em pílula para as ações de um cartão: 36 dp à vista, 48 dp de alvo de toque. */
+    fun pill(label: String, primary: Boolean = false, onClick: () -> Unit): FrameLayout = FrameLayout(ctx).apply {
+        minimumHeight = dp(48)
+        isClickable = true
+        isFocusable = true
+        contentDescription = label
+        addView(
+            TextView(ctx).apply {
+                text = label
+                textSize = 13f
+                gravity = Gravity.CENTER
+                minWidth = dp(48)
+                setPadding(dp(14), 0, dp(14), 0)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(if (primary) p.onAccent else p.text)
+                background = ripple(shape(if (primary) p.accent else p.surface2, 18f, if (primary) 0 else p.border))
+                isDuplicateParentStateEnabled = true
+            },
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36), Gravity.CENTER),
+        )
+        setOnClickListener { onClick() }
+    }
+
     /** Círculo suave com um ícone dentro (aparelho, ação). */
     fun iconCircle(kind: Icon, sizeDp: Int = 48, active: Boolean = true, description: String? = null): FrameLayout = FrameLayout(ctx).apply {
         background = GradientDrawable().apply {
@@ -160,19 +183,22 @@ class Ui(val ctx: Context, val p: Palette) {
             if (hint != null) addView(muted(hint, 12f).apply { setPadding(0, dp(2), 0, 0) })
         }
         addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(12) })
-        addView(
-            Switch(ctx).apply {
-                contentDescription = label
-                isChecked = checked
-                thumbTintList = ColorStateList.valueOf(if (checked) p.accent else p.muted)
-                trackTintList = ColorStateList.valueOf(if (checked) p.accentSoft else p.border)
-                setOnCheckedChangeListener { b, v ->
-                    (b as Switch).thumbTintList = ColorStateList.valueOf(if (v) p.accent else p.muted)
-                    b.trackTintList = ColorStateList.valueOf(if (v) p.accentSoft else p.border)
-                    onChange(v)
-                }
-            },
-        )
+        addView(switch(label, checked, onChange))
+    }
+
+    /** Interruptor nas cores do tema. `onChange` também dispara quando o valor é trocado por código. */
+    fun switch(label: String, checked: Boolean, onChange: (Boolean) -> Unit): Switch = Switch(ctx).apply {
+        fun tint(v: Boolean) {
+            thumbTintList = ColorStateList.valueOf(if (v) p.accent else p.muted)
+            trackTintList = ColorStateList.valueOf(if (v) p.accentSoft else p.border)
+        }
+        contentDescription = label
+        isChecked = checked
+        tint(checked)
+        setOnCheckedChangeListener { _, v ->
+            tint(v)
+            onChange(v)
+        }
     }
 
     /** Linha de menu: ícone opcional e rótulo, alvo de 52 dp. */
@@ -287,21 +313,25 @@ class Overlay(private val ui: Ui, private val root: FrameLayout) {
 
     fun drawer(content: View, onOutside: () -> Unit): Layer = add(content, onOutside, true)
 
+    /** Tela cheia por cima da principal (Ajustes): cobre tudo, sem "fora" para tocar; o Voltar chama `onBack`. */
+    fun page(content: View, onBack: () -> Unit): Layer = add(content, onBack, true, page = true)
+
     /** Folha que sobe da borda de baixo (menus e "Enviar para…"). */
     fun sheet(content: View, onOutside: () -> Unit): Layer = add(content, onOutside, false, sheet = true)
 
-    private fun add(content: View, onOutside: () -> Unit, drawer: Boolean, sheet: Boolean = false): Layer {
+    private fun add(content: View, onOutside: () -> Unit, drawer: Boolean, sheet: Boolean = false, page: Boolean = false): Layer {
         val layer = FrameLayout(ui.ctx).apply {
-            setBackgroundColor(ui.p.scrim)
+            setBackgroundColor(if (page) ui.p.bg else ui.p.scrim)
             setPadding(insets.left, insets.top, insets.right, insets.bottom)
             isClickable = true
-            setOnClickListener { onOutside() }
+            // Na página cheia não há "fora": a faixa das barras do sistema não pode fechar a tela.
+            if (!page) setOnClickListener { onOutside() }
             alpha = 0f
             // Acima de qualquer filho com sombra (o FAB tem elevação e furaria a camada).
             translationZ = ui.dpf(24f)
         }
         val metrics = ui.ctx.resources.displayMetrics
-        val panelW = if (sheet) minOf(ui.dp(560), metrics.widthPixels) else if (drawer) minOf(ui.dp(380), (metrics.widthPixels * 0.9f).toInt()) else minOf(ui.dp(420), metrics.widthPixels - ui.dp(32))
+        val panelW = if (page) ViewGroup.LayoutParams.MATCH_PARENT else if (sheet) minOf(ui.dp(560), metrics.widthPixels) else if (drawer) minOf(ui.dp(380), (metrics.widthPixels * 0.9f).toInt()) else minOf(ui.dp(420), metrics.widthPixels - ui.dp(32))
         content.isClickable = true
         layer.addView(
             content,

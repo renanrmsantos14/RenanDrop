@@ -14,6 +14,9 @@ object Format {
     private val SP: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val FULL: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
     private val SHORT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM HH:mm")
+    private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM")
+    private val DAY_YEAR: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
     private val UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
 
     fun bytes(n: Long): String {
@@ -33,6 +36,21 @@ object Format {
 
     /** `dd/MM HH:mm` em America/Sao_Paulo. */
     fun shortDate(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(SP).format(SHORT)
+
+    /** `HH:mm` em America/Sao_Paulo. */
+    fun time(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(SP).format(TIME)
+
+    /** Cabeçalho de dia dos recentes: "Hoje", "Ontem" ou a data (com o ano quando não é o atual). */
+    fun dayLabel(ms: Long, now: Long): String {
+        val d = java.time.Instant.ofEpochMilli(ms).atZone(SP).toLocalDate()
+        val today = java.time.Instant.ofEpochMilli(now).atZone(SP).toLocalDate()
+        return when {
+            d == today -> "Hoje"
+            d == today.minusDays(1) -> "Ontem"
+            d.year == today.year -> d.format(DAY)
+            else -> d.format(DAY_YEAR)
+        }
+    }
 
     /** Código de pareamento em dois blocos: `123456` vira `123 456`. */
     fun code(code: String): String = if (code.length == 6) code.substring(0, 3) + " " + code.substring(3) else code
