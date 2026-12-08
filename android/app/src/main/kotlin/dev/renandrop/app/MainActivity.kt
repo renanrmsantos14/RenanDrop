@@ -202,13 +202,15 @@ class MainActivity : Activity(), RowActions {
         content.addView(pendingCard, ui.lp(top = 8))
 
         // Versão nova do app
-        updateCard = ui.card(14).apply {
+        // Uma linha só: título e botão, para não empurrar a tela para baixo.
+        updateCard = ui.hbox().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(14), ui.dp(8), ui.dp(8), ui.dp(8))
             background = ui.shape(p.surface, 16f, p.accent)
-            updateTitle = ui.text("", 14f, bold = true)
-            addView(updateTitle)
-            addView(ui.muted("Baixa do GitHub, confere o arquivo e abre o instalador do Android.", 12f), ui.lp(top = 4))
+            updateTitle = ui.text("", 14f, bold = true).apply { maxLines = 2 }
+            addView(updateTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             updateButton = ui.button("Atualizar", Ui.Kind.PRIMARY) { startUpdate() }
-            addView(updateButton, ui.lp(top = 10))
+            addView(updateButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(10) })
             visibility = View.GONE
         }
         content.addView(updateCard, ui.lp(top = 8))
@@ -221,8 +223,8 @@ class MainActivity : Activity(), RowActions {
         addCard = ui.addDeviceCard { openAddRemote() }
         emptyState = ui.vbox().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, ui.dp(40), 0, 0)
-            addView(RadarView(this@MainActivity, ui), LinearLayout.LayoutParams(ui.dp(200), ui.dp(200)))
+            setPadding(0, ui.dp(24), 0, 0)
+            addView(RadarView(this@MainActivity, ui), LinearLayout.LayoutParams(ui.dp(168), ui.dp(168)))
             addView(ui.text("Procurando aparelhos", 18f, bold = true).apply { gravity = Gravity.CENTER }, ui.lp(top = 12))
             addView(ui.muted("Abra o RenanDrop no outro aparelho, na mesma rede Wi\u2011Fi.", 14f).apply { gravity = Gravity.CENTER }, ui.lp(top = 6))
             addView(ui.button("Parear por nome ou IP", Ui.Kind.SECONDARY) { openAddRemote() }, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 20))
