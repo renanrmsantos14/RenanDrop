@@ -41,8 +41,8 @@
 | 3, 5, 6, 7 | passou (mock, prints); fluxo com duas instâncias (Xvfb) não provado |
 | 4 | não provado (`--send` real) |
 | 8, 9 | passou (mock: Configurações, descartar, popup) |
-| 10–13 | compila, lint e testes unitários passam; tela no emulador vem do android-smoke do PR |
-| 14 | depende dos prints claro/escuro do android-smoke |
+| 10–13 | tela principal renderiza no emulador (API 34 e 35); toque, folha Enviar para e TalkBack não provados |
+| 14 | passou (emulador API 35, prints claro e escuro no CI 303eb01) |
 | Segurança | sem superfície nova: textContent em todo dado de par, innerHTML só com ícones constantes, confirmações preservadas |
 
 ## Pendências e fora de escopo
