@@ -11,16 +11,16 @@ const snap = {
     lanes: 4, autostart: true, notifications: true, theme: q.get("theme") || "auto", tailscale: true,
     auto_update: true, remotes: [], shared_dirs: [{ id: "d1", name: "Documentos", path: "/home/renan/Documentos" }],
   },
-  peers: [
+  peers: q.get("scene") === "empty" ? [] : [
     { id: "p1", name: "PC Casa", online: true, paired: true, auto_accept: null, can_browse: false, addr: "192.168.0.12", route: "lan", manual: false },
     { id: "p2", name: "Escritório", online: true, paired: true, auto_accept: true, can_browse: true, addr: "100.64.0.5", route: "tailnet", manual: true },
     { id: "p3", name: "Notebook Ana", online: false, paired: true, auto_accept: false, can_browse: false, addr: null, route: null, manual: false },
     { id: "p4", name: "Sala de reunião", online: true, paired: false, auto_accept: null, can_browse: false, addr: "192.168.0.40", route: "lan", manual: false },
   ],
-  transfers: [
+  transfers: q.get("scene") === "empty" ? [] : [
     { id: "t1", dir: "recv", peer_id: "p1", peer_name: "PC Casa", state: "receiving", summary: "IMG_2041.jpg e mais 3", files: 4, bytes: 41e6, total: 66e6, speed: 38e6, error: null, path: null, started: now, finished: false, route: "lan" },
   ],
-  history: [
+  history: q.get("scene") === "empty" ? [] : [
     { ts: now - 3e5, dir: "send", peer: "PC Casa", summary: "Relatório-novembro.pdf", files: 1, bytes: 2.4e6, status: "done", path: null },
     { ts: now - 9e7, dir: "recv", peer: "Escritório", summary: "Fotos (pasta)", files: 48, bytes: 312e6, status: "done", path: "/home/renan/Downloads/RenanDrop/Fotos" },
     { ts: now - 2e8, dir: "send", peer: "Notebook Ana", summary: "contrato.docx", files: 1, bytes: 90e3, status: "failed", path: null },

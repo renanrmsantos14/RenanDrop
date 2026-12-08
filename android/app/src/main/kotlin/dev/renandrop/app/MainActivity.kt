@@ -40,7 +40,7 @@ class MainActivity : Activity(), RowActions {
 
     // cabeçalho
     private lateinit var status: TextView
-    private lateinit var folderLine: TextView
+    private lateinit var tsChip: TextView
 
     // enviar
     private lateinit var sendPanel: SendPanel
@@ -64,16 +64,16 @@ class MainActivity : Activity(), RowActions {
     private val dismissed = HashSet<String>()
 
     // grade de aparelhos
-    private lateinit var hint: TextView
+    private lateinit var gridTitle: TextView
     private lateinit var gridBox: LinearLayout
     private lateinit var addCard: View
-    private lateinit var tsText: TextView
+    private lateinit var emptyState: View
     private val cards = LinkedHashMap<String, DeviceCardView>()
     private var gridViews: List<View> = emptyList()
 
     // recentes
     private lateinit var recentList: KeyedList<Recent>
-    private lateinit var recentEmpty: TextView
+    private lateinit var recentBox: LinearLayout
     private lateinit var clearRecent: TextView
 
     // ajustes
@@ -158,12 +158,19 @@ class MainActivity : Activity(), RowActions {
 
         // Cabeçalho: nome, "Visível como", Ajustes
         val header = ui.hbox().apply { setPadding(ui.dp(20), ui.dp(12), ui.dp(8), ui.dp(4)) }
-        status = ui.muted("", 13f)
-        folderLine = ui.muted("", 12f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }
+        status = chip(ui.p.muted)
+        tsChip = chip(ui.p.warn, ui.shape((ui.p.warn and 0x00FFFFFF) or 0x29000000, 99f)).apply {
+            text = "Só rede local"
+            setOnClickListener { snap?.let { ui.toast(tailscaleText(it.tailscale)) } }
+            visibility = View.GONE
+        }
+        val chips = ui.hbox().apply {
+            addView(status)
+            addView(tsChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(6) })
+        }
         val titles = ui.vbox().apply {
             addView(ui.text("RenanDrop", 24f, bold = true))
-            addView(status, ui.lp(top = 4))
-            addView(folderLine, ui.lp(top = 1))
+            addView(chips, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 6))
         }
         header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(ui.iconButton(Icon.GEAR, "Ajustes") { openSettings() })
@@ -205,20 +212,27 @@ class MainActivity : Activity(), RowActions {
         content.addView(updateCard, ui.lp(top = 8))
 
         // Grade de aparelhos
-        hint = ui.muted("", 13f).apply { setPadding(ui.dp(4), ui.dp(8), 0, 0) }
-        content.addView(hint)
+        gridTitle = ui.text("Aparelhos", 14f, p.muted, true).apply { setPadding(ui.dp(4), ui.dp(16), 0, ui.dp(8)) }
+        content.addView(gridTitle)
         gridBox = ui.vbox()
-        content.addView(gridBox, ui.lp(top = 4))
+        content.addView(gridBox)
         addCard = ui.addDeviceCard { openAddRemote() }
-        tsText = ui.muted("", 12f).apply { setPadding(ui.dp(4), 0, 0, 0) }
-        content.addView(tsText, ui.lp(top = 12))
+        emptyState = ui.vbox().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, ui.dp(40), 0, 0)
+            addView(RadarView(this@MainActivity, ui), LinearLayout.LayoutParams(ui.dp(200), ui.dp(200)))
+            addView(ui.text("Procurando aparelhos", 18f, bold = true).apply { gravity = Gravity.CENTER }, ui.lp(top = 12))
+            addView(ui.muted("Abra o RenanDrop no outro aparelho, na mesma rede Wi\u2011Fi.", 14f).apply { gravity = Gravity.CENTER }, ui.lp(top = 6))
+            addView(ui.button("Parear por nome ou IP", Ui.Kind.SECONDARY) { openAddRemote() }, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 20))
+        }
+        content.addView(emptyState)
 
         // Recentes: em andamento no topo, histórico abaixo, "Limpar" no fim
-        content.addView(ui.text("Recentes", 14f, p.muted, true).apply { setPadding(ui.dp(4), ui.dp(24), 0, ui.dp(2)) })
-        recentEmpty = ui.muted("O que você enviar ou receber aparece aqui.", 13f).apply { setPadding(ui.dp(4), ui.dp(4), 0, 0) }
-        content.addView(recentEmpty)
+        recentBox = ui.vbox()
+        content.addView(recentBox)
+        recentBox.addView(ui.text("Recentes", 14f, p.muted, true).apply { setPadding(ui.dp(4), ui.dp(24), 0, ui.dp(2)) })
         val list = ui.vbox()
-        content.addView(list)
+        recentBox.addView(list)
         recentList = KeyedList(list, { it.key }, { RecentRowView(ui, this) })
         clearRecent = ui.button("Limpar", Ui.Kind.GHOST) {
             confirm("Limpar os recentes?", "Isso apaga só a lista. Os arquivos recebidos continuam na pasta.", "Limpar", true) {
@@ -226,7 +240,7 @@ class MainActivity : Activity(), RowActions {
                 engine.clearHistory()
             }
         }
-        content.addView(clearRecent, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 8))
+        recentBox.addView(clearRecent, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 8))
 
         // Botão flutuante "Enviar arquivos"
         fab = ui.hbox().apply {
@@ -269,6 +283,14 @@ class MainActivity : Activity(), RowActions {
             w
         }
         setContentView(root)
+    }
+
+    /** Etiqueta arredondada do cabeçalho. */
+    private fun chip(color: Int, bg: android.graphics.drawable.Drawable = ui.shape(ui.p.surface2, 99f)): TextView = ui.text("", 12f, color).apply {
+        setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5))
+        background = bg
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
     }
 
     private fun showUpdate(s: Updater.State) {
@@ -314,14 +336,11 @@ class MainActivity : Activity(), RowActions {
         }
         snap = s
         showStatus(s)
-        ui.setIfChanged(folderLine, "Recebe em ${s.folder}")
-        ui.visible(folderLine, s.running)
         updateGrid(s)
-        ui.visible(tsText, s.tailscale != TailscaleStatus.OK)
-        ui.setIfChanged(tsText, tailscaleText(s.tailscale))
+        ui.visible(tsChip, s.tailscale != TailscaleStatus.OK)
         val recents = recentItems(s)
         recentList.update(recents)
-        ui.visible(recentEmpty, recents.isEmpty())
+        ui.visible(recentBox, recents.isNotEmpty())
         ui.visible(clearRecent, recents.any { it is Recent.Past || (it is Recent.Live && it.t.finished) })
         if (sheetLayer != null) sendPanel.render(s)
         syncAsk(s)
@@ -334,7 +353,7 @@ class MainActivity : Activity(), RowActions {
             s.starting -> sb.append("Iniciando…")
             !s.running -> sb.append("Serviço parado")
             else -> {
-                sb.append("● Visível como ${s.settings.deviceName} · porta ${s.port}")
+                sb.append("● ${s.settings.deviceName} · ${s.port}")
                 sb.setSpan(ForegroundColorSpan(ui.p.ok), 0, 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
@@ -354,7 +373,7 @@ class MainActivity : Activity(), RowActions {
             card.bind(p, moving[p.id])
             views.add(card.view)
         }
-        views.add(addCard)
+        if (peers.isNotEmpty()) views.add(addCard)
         if (views != gridViews) {
             gridViews = views
             gridBox.removeAllViews()
@@ -368,15 +387,9 @@ class MainActivity : Activity(), RowActions {
                 gridBox.addView(row, ui.lp(top = if (i == 0) 0 else 10))
             }
         }
-        val any = peers.isNotEmpty()
-        ui.setIfChanged(
-            hint,
-            when {
-                s.peers.any { it.online } -> "Toque num aparelho para enviar. Puxe a tela para procurar de novo."
-                any -> "Nenhum aparelho pareado está na rede agora. Puxe a tela para procurar de novo."
-                else -> "Procurando… Os dois aparelhos precisam estar na mesma rede Wi-Fi ou no mesmo Tailscale."
-            },
-        )
+        ui.visible(emptyState, peers.isEmpty())
+        ui.visible(gridTitle, peers.isNotEmpty())
+        ui.visible(gridBox, peers.isNotEmpty())
     }
 
     // ───────────── Enviar ─────────────
@@ -929,5 +942,29 @@ class MainActivity : Activity(), RowActions {
         private const val REQ_FILES = 11
         private const val REQ_TREE_SEND = 12
         private const val REQ_TREE_SETTINGS = 13
+    }
+}
+
+/** Radar do estado vazio: ícone de celular no meio e dois anéis sutis. */
+private class RadarView(ctx: android.content.Context, ui: Ui) : FrameLayout(ctx) {
+    private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = ui.dpf(1.5f)
+        color = ui.p.accent
+    }
+
+    init {
+        setWillNotDraw(false)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        addView(ui.iconCircle(Icon.PHONE, 64), LayoutParams(ui.dp(64), ui.dp(64), Gravity.CENTER))
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        ring.alpha = 56
+        c.drawCircle(cx, cy, width * 0.30f, ring)
+        ring.alpha = 28
+        c.drawCircle(cx, cy, width * 0.45f, ring)
     }
 }

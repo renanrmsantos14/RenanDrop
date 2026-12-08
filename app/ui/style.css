@@ -64,7 +64,19 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 0 4px 14px; }
 .top-actions { display: flex; align-items: center; gap: 4px; }
 .top h1 { font-size: 20px; font-weight: 700; letter-spacing: -.015em; }
-.me { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--muted); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 99px; padding: 3px 10px; background: var(--surface-2); color: var(--muted); font: inherit; font-size: 12px; }
+button.chip { cursor: pointer; }
+.chip.warn { background: color-mix(in srgb, var(--warn) 16%, var(--surface)); color: var(--warn); font-weight: 500; }
+.empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 56px 16px 24px; }
+.empty-state h2 { font-size: 17px; font-weight: 650; margin-top: 26px; }
+.empty-state p { margin: 6px 0 18px; color: var(--muted); font-size: 13px; max-width: 280px; }
+.radar { position: relative; display: grid; place-items: center; width: 64px; height: 64px; }
+.radar::before, .radar::after { content: ""; position: absolute; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--accent) 22%, transparent); }
+.radar::before { width: 120px; height: 120px; }
+.radar::after { width: 180px; height: 180px; border-color: color-mix(in srgb, var(--accent) 11%, transparent); }
+.radar .avatar { width: 64px; height: 64px; margin: 0; position: relative; }
+.radar .avatar svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .6; flex: none; }
 .dot.on { background: var(--ok); opacity: 1; }
 .lead { padding: 0 4px 10px; color: var(--muted); font-size: 13px; }
@@ -148,7 +160,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .device.add .avatar { background: var(--surface-2); color: inherit; }
 .device.add .name { color: var(--text); }
 .device.add .state span { white-space: normal; }
-.tailscale { padding: 12px 4px 0; }
 
 /* ---------- Recentes ---------- */
 .list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }

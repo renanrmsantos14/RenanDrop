@@ -194,7 +194,7 @@ async function pickFor(p, folder) {
 
 /* ---------- renderização ---------- */
 function renderAll() {
-  $("me").textContent = `Visível como ${S.snap.settings.device_name} · porta ${S.snap.port}`;
+  $("me").textContent = `${S.snap.settings.device_name} · ${S.snap.port}`;
   renderPeers(); renderRecent();
 }
 
@@ -270,8 +270,13 @@ function renderPeers() {
   const paired = s.peers.filter((p) => p.paired);
   const found = s.peers.filter((p) => !p.paired);
   keepFocus($("grid"), () => fill($("grid"), paired.map(peerCard), found.map(peerCard), addCard()));
-  $("tailscale").textContent = TAILSCALE[s.tailscale] || "";
-  $("tailscale").hidden = !TAILSCALE[s.tailscale];
+  const tsText = TAILSCALE[s.tailscale] || "";
+  $("chip-ts").textContent = "Só rede local";
+  $("chip-ts").title = tsText;
+  $("chip-ts").hidden = !tsText;
+  const empty = !s.peers.length;
+  $("empty-state").hidden = !empty;
+  $("grid").hidden = empty;
   $("lead").hidden = !paired.length;
   if (S.menu?.id && !S.snap.peers.some((p) => p.id === S.menu.id)) closeMenu();
 }
@@ -439,10 +444,13 @@ function renderRecent() {
   keepFocus($("recent"), () => fill($("recent"),
     live.length || hist.length
       ? h("div", { class: "list" }, live.map(recentRow), hist.map(historyRow))
-      : h("div", { class: "list" }, h("div", { class: "empty", text: "O que você enviar e receber aparece aqui." })),
+      : null,
     all.length > hist.length ? h("div", { class: "list-foot" }, h("button", { class: "link", text: `Mostrar tudo (${all.length})`, onclick: () => { S.showAll = true; renderRecent(); } })) : null));
   $("clear-recent").hidden = !any;
+  $("recent-box").hidden = !(live.length || hist.length);
 }
+$("chip-ts").addEventListener("click", () => toast(TAILSCALE[S.snap.tailscale] || ""));
+$("btn-empty-add").addEventListener("click", () => addDialog());
 
 /* ---------- janelas (modais) ---------- */
 function openModal(key, node, onOutside) {
@@ -679,7 +687,7 @@ async function saveSettings() {
   const saved = await call("update_settings", { patch: d.draft });
   if (saved) {
     S.snap.settings = saved;
-    $("me").textContent = `Visível como ${saved.device_name} · porta ${S.snap.port}`;
+    $("me").textContent = `${saved.device_name} · ${S.snap.port}`;
     toast("Configurações salvas");
     closeSettings();
   } else {

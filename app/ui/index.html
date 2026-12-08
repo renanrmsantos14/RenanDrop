@@ -11,7 +11,10 @@
   <header class="top">
     <div>
       <h1>RenanDrop</h1>
-      <p class="me"><span class="dot on" aria-hidden="true"></span><span id="me"></span></p>
+      <p class="chips">
+        <span class="chip"><span class="dot on" aria-hidden="true"></span><span id="me"></span></span>
+        <button class="chip warn" id="chip-ts" type="button" hidden></button>
+      </p>
     </div>
     <div class="top-actions">
       <button class="btn small send-btn" id="btn-send" aria-haspopup="menu" aria-expanded="false" title="Escolher arquivos ou uma pasta para enviar">
@@ -26,10 +29,16 @@
   <main>
     <p class="lead" id="lead">Arraste arquivos até um aparelho, ou clique nele para escolher.</p>
     <section class="grid" id="grid" aria-label="Aparelhos"></section>
-    <p class="hint tailscale" id="tailscale"></p>
-
-    <div class="section-title"><span>Recentes</span><button class="link" id="clear-recent" hidden>Limpar</button></div>
-    <section id="recent" aria-label="Recentes"></section>
+    <section class="empty-state" id="empty-state" hidden>
+      <div class="radar" aria-hidden="true"><div class="avatar"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></div></div>
+      <h2>Procurando aparelhos</h2>
+      <p>Abra o RenanDrop no outro aparelho, na mesma rede Wi‑Fi.</p>
+      <button class="btn" id="btn-empty-add" type="button">Adicionar por nome ou IP</button>
+    </section>
+    <div id="recent-box" hidden>
+      <div class="section-title"><span>Recentes</span><button class="link" id="clear-recent">Limpar</button></div>
+      <section id="recent" aria-label="Recentes"></section>
+    </div>
   </main>
 </div>
 
