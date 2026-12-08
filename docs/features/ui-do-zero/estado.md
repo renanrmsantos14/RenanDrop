@@ -1,11 +1,11 @@
 # UI do zero (PC e Android)
 
 - Nível: 2 (várias telas em duas plataformas, pedido aberto)
-- Etapa: 4 de 7 Go
-- Próximo passo: Go no card · com você
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefas 1–3 (PC) e 4–5 (Android) em paralelo · sozinho
 - Branch e PR: t3/refazer-ui-do-zero · ainda não
 - Protótipo: A · Aparelhos em destaque (`prints/proto-A.png`); B e C descartadas. Referências: LocalSend, Packet, Warp (Flathub)
-- Go: pendente
+- Go: 08/12/2026 08:48 por Renan (clique no card)
 - PROD: ainda não
 - Atualizado: 08/12/2026 08:48
 
