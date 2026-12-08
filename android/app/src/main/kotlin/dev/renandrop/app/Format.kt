@@ -13,7 +13,6 @@ import kotlin.math.pow
 object Format {
     private val SP: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val FULL: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
-    private val SHORT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM HH:mm")
     private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM")
     private val DAY_YEAR: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
@@ -33,9 +32,6 @@ object Format {
 
     fun percent(done: Long, total: Long): Int =
         if (total <= 0) 0 else ((done.coerceAtLeast(0) * 100.0) / total).toInt().coerceIn(0, 100)
-
-    /** `dd/MM HH:mm` em America/Sao_Paulo. */
-    fun shortDate(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(SP).format(SHORT)
 
     /** `HH:mm` em America/Sao_Paulo. */
     fun time(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(SP).format(TIME)

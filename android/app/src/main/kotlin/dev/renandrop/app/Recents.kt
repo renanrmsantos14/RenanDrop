@@ -61,11 +61,29 @@ private fun repeats(a: HistoryEntry, b: HistoryEntry): Boolean =
     a.dir == Direction.SEND && b.dir == Direction.SEND && a.state == TransferState.DONE && b.state == TransferState.DONE &&
         a.peer == b.peer && a.summary == b.summary
 
-/** Selo do cartão: a quantidade quando são vários arquivos, senão a extensão (até 4 letras). `null`: ícone de arquivo. */
-fun typeBadge(summary: String, files: Int): String? {
-    if (files > 1) return if (files > 99) "99+" else files.toString()
-    val ext = summary.substringAfterLast('.', "")
-    return ext.takeIf { it.length in 1..4 && summary.length > it.length + 1 && it.all(Char::isLetterOrDigit) }?.uppercase()
+/** Tipo do arquivo, para o ícone do cartão. `MANY`: vários arquivos numa transferência só. */
+enum class FileKind(val icon: Icon) {
+    MANY(Icon.STACK), IMAGE(Icon.IMAGE), VIDEO(Icon.VIDEO), AUDIO(Icon.AUDIO), DOC(Icon.DOC), ARCHIVE(Icon.ARCHIVE), OTHER(Icon.FILE)
+}
+
+private val KIND_BY_EXT: Map<String, FileKind> = buildMap {
+    fun all(kind: FileKind, vararg exts: String) = exts.forEach { put(it, kind) }
+    all(FileKind.IMAGE, "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "svg", "avif")
+    all(FileKind.VIDEO, "mp4", "mov", "mkv", "webm", "avi", "3gp", "m4v")
+    all(FileKind.AUDIO, "mp3", "m4a", "wav", "ogg", "opus", "flac", "aac")
+    all(FileKind.DOC, "pdf", "doc", "docx", "xls", "xlsx", "csv", "ppt", "pptx", "txt", "md", "odt", "ods", "rtf")
+    all(FileKind.ARCHIVE, "zip", "rar", "7z", "tar", "gz", "apk")
+}
+
+/** Pelo tipo MIME quando o recebimento guardou um; senão, pela extensão do nome. */
+fun fileKind(summary: String, files: Int, mime: String? = null): FileKind {
+    if (files > 1) return FileKind.MANY
+    when (mime?.substringBefore('/')) {
+        "image" -> return FileKind.IMAGE
+        "video" -> return FileKind.VIDEO
+        "audio" -> return FileKind.AUDIO
+    }
+    return KIND_BY_EXT[summary.substringAfterLast('.', "").lowercase()] ?: FileKind.OTHER
 }
 
 /** Falha dita em português: o que aconteceu e, quando dá, o que fazer. O erro técnico fica em "Detalhes". */
@@ -118,14 +136,21 @@ fun liveLine(t: TransferInfo): String = buildList {
     if (t.speed > 0) add(Format.speed(t.speed))
 }.joinToString(" · ")
 
-/** Histórico de exemplo para as provas de tela (só em build de depuração): recebido, enviado 3 vezes, falha e um item de ontem. */
-fun sampleHistory(now: Long): List<HistoryEntry> {
+/**
+ * Histórico de exemplo para as provas de tela (só em build de depuração): foto recebida (`photo`: onde ela está, para a
+ * miniatura), PDF recebido, enviado 3 vezes, falha e um item de ontem.
+ */
+fun sampleHistory(now: Long, photo: String? = null): List<HistoryEntry> {
     val min = 60_000L
     val pc = "BETINHOS-RENAN"
     val where = "Downloads/RenanDrop"
     fun sent(n: Int, ago: Long) =
         HistoryEntry("seed-s$n", now - ago, Direction.SEND, pc, "Fotos da viagem.zip", 1, 184L * 1024 * 1024, TransferState.DONE, null, null)
     return listOf(
+        HistoryEntry(
+            "seed-r0", now - 2 * min, Direction.RECV, "Pixel do Renan", "Foto da praia.jpg", 1, 3_355_443, TransferState.DONE, null,
+            Saved(photo, "image/jpeg", null, where),
+        ),
         HistoryEntry(
             "seed-r1", now - 5 * min, Direction.RECV, pc, "Contrato assinado.pdf", 1, 2_516_582, TransferState.DONE, null,
             Saved("content://dev.renandrop.seed/contrato", "application/pdf", null, where),

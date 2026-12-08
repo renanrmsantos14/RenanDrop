@@ -6,7 +6,6 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RecentsTest {
@@ -68,15 +67,18 @@ class RecentsTest {
     }
 
     @Test
-    fun seloDoTipo() {
-        assertEquals("PDF", typeBadge("Contrato assinado.pdf", 1))
-        assertEquals("JPEG", typeBadge("foto.jpeg", 1))
-        assertEquals("5", typeBadge("IMG_2041.jpg e mais 4", 5))
-        assertEquals("99+", typeBadge("Fotos", 250))
-        assertNull(typeBadge("Fotos", 1))
-        assertNull(typeBadge(".bashrc", 1))
-        assertNull(typeBadge("arquivo.extensaolonga", 1))
-        assertNull(typeBadge("v1.0 final", 1))
+    fun tipoDoArquivo() {
+        assertEquals(FileKind.DOC, fileKind("Contrato assinado.pdf", 1))
+        assertEquals(FileKind.IMAGE, fileKind("foto.JPEG", 1))
+        assertEquals(FileKind.MANY, fileKind("IMG_2041.jpg e mais 4", 5))
+        assertEquals(FileKind.ARCHIVE, fileKind("Fotos da viagem.zip", 1))
+        assertEquals(FileKind.VIDEO, fileKind("clipe.mp4", 1))
+        assertEquals(FileKind.AUDIO, fileKind("audio.opus", 1))
+        assertEquals(FileKind.OTHER, fileKind("Fotos", 1))
+        assertEquals(FileKind.OTHER, fileKind(".bashrc", 1))
+        // O tipo MIME guardado no recebimento vale mais que o nome.
+        assertEquals(FileKind.IMAGE, fileKind("sem extensao", 1, "image/png"))
+        assertEquals(FileKind.DOC, fileKind("relatorio.pdf", 1, "application/pdf"))
     }
 
     @Test
@@ -102,8 +104,9 @@ class RecentsTest {
         val items = group(sampleHistory(now))
         assertEquals(listOf("Hoje", "Ontem"), items.filterIsInstance<Recent.Day>().map { it.label })
         val cards = items.filterIsInstance<Recent.Past>()
-        assertEquals(listOf(1, 3, 1, 1), cards.map { it.times })
-        assertEquals(TransferState.FAILED, cards[2].e.state)
-        assertEquals("↓ Recebido de BETINHOS-RENAN · 2,4 MB · 14:55 · Downloads/RenanDrop", pastLine(cards[0].e))
+        assertEquals(listOf(1, 1, 3, 1, 1), cards.map { it.times })
+        assertEquals(TransferState.FAILED, cards[3].e.state)
+        assertEquals(FileKind.IMAGE, fileKind(cards[0].e.summary, cards[0].e.files, cards[0].e.saved?.openMime))
+        assertEquals("↓ Recebido de BETINHOS-RENAN · 2,4 MB · 14:55 · Downloads/RenanDrop", pastLine(cards[1].e))
     }
 }

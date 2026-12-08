@@ -132,7 +132,7 @@ class MainActivity : Activity(), RowActions {
         if (BuildConfig.DEBUG && i.getBooleanExtra(EXTRA_SEED, false)) {
             // Provas de tela no emulador do CI: o histórico de lá nasce vazio.
             i.removeExtra(EXTRA_SEED)
-            engine.seedHistory(sampleHistory(System.currentTimeMillis()))
+            engine.seedHistory(sampleHistory(System.currentTimeMillis(), samplePhoto()))
         }
         if (i.getBooleanExtra(EXTRA_SEND, false)) {
             i.removeExtra(EXTRA_SEND)
@@ -947,14 +947,16 @@ class MainActivity : Activity(), RowActions {
                 setAutoSizeTextTypeUniformWithConfiguration(11, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             }.also { b -> themeRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (m != ThemeMode.AUTO) marginStart = ui.dp(6) }) }
         }
+        var styled: ThemeMode? = null
         fun styleThemes() = ThemeMode.entries.forEachIndexed { i, m ->
             val sel = current.theme == m
             themeButtons[i].background = ui.ripple(ui.shape(if (sel) ui.p.accent else ui.p.surface2, 12f, if (sel) ui.p.accent else ui.p.border))
             themeButtons[i].setTextColor(if (sel) ui.p.onAccent else ui.p.text)
             themeButtons[i].isSelected = sel
         }
-        styleThemes()
-        updaters.add { styleThemes() }
+        // Roda a cada snapshot: só refaz os fundos quando o tema escolhido muda (trocar o fundo corta o efeito de toque).
+        updaters.add { if (styled != current.theme) { styleThemes(); styled = current.theme } }
+        updaters.last()()
         look.addView(themeRow, ui.lp(top = 10))
 
         // Bateria: só enquanto o sistema restringe o app em segundo plano
@@ -1011,6 +1013,30 @@ class MainActivity : Activity(), RowActions {
         layer = overlay.modal(box) { requestClose() }
     }
 
+
+    /** Foto de exemplo na galeria (só nas provas de tela, em build de depuração): dá à miniatura algo real para carregar. */
+    private fun samplePhoto(): String? = runCatching {
+        val bmp = android.graphics.Bitmap.createBitmap(480, 480, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.shader = android.graphics.LinearGradient(0f, 0f, 0f, 480f, 0xFF3B82F6.toInt(), 0xFFFDBA74.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, 480f, 300f, paint)
+        paint.shader = null
+        paint.color = 0xFFFDE68A.toInt()
+        c.drawCircle(340f, 190f, 60f, paint)
+        paint.color = 0xFF0EA5E9.toInt()
+        c.drawRect(0f, 300f, 480f, 380f, paint)
+        paint.color = 0xFFF5DEB3.toInt()
+        c.drawRect(0f, 380f, 480f, 480f, paint)
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "Foto da praia.jpg")
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/RenanDrop")
+        }
+        val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("sem galeria")
+        contentResolver.openOutputStream(uri)?.use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        uri.toString()
+    }.getOrNull()
 
     companion object {
         /** Fica fora da instância: a troca de tema recria a tela e não pode perder o aviso de "Entregue". */

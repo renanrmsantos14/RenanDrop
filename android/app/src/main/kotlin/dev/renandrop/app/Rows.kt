@@ -151,13 +151,14 @@ class DayRowView(private val ui: Ui) : RowView<Recent>(
 }
 
 /**
- * Cartão de "Recentes" em dois andares. Em cima: selo do tipo, nome e a linha de sentido ("Recebido de…"). Embaixo, em
+ * Cartão de "Recentes" em dois andares. Em cima: ícone do tipo (ou a miniatura do arquivo recebido), nome e a linha de sentido ("Recebido de…"). Embaixo, em
  * linha própria, o que dá para fazer: Cancelar, Abrir, Ver na pasta, Tentar de novo, Enviar de novo e Detalhes.
  */
 class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<Recent>(ui.vbox().apply { layoutParams = ui.lp(top = 8) }) {
     private val badgeBox = FrameLayout(ui.ctx)
-    private val badgeText = ui.text("", 11f, ui.p.accent, true).apply { gravity = Gravity.CENTER; maxLines = 1 }
-    private val badgeIcon = ui.icon(Icon.FILE, ui.p.accent, 20)
+    private val thumb = android.widget.ImageView(ui.ctx).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+    private var kind: FileKind? = null
+    private var thumbUri: String? = null
     private val title = ui.text("", 15f, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
     private val line = ui.muted("", 13f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
     private val bar = ProgressBarView(ui.ctx, ui)
@@ -166,17 +167,17 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
     private val actions = ui.hbox()
     private var item: Recent? = null
     private var shown: String? = null
-    private var failed: Boolean? = null
     private var expanded = false
 
     init {
         val box = view as LinearLayout
         badgeBox.background = ui.shape(ui.p.accentSoft, 10f)
         badgeBox.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        badgeBox.addView(badgeText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        badgeBox.addView(badgeIcon, FrameLayout.LayoutParams(ui.dp(20), ui.dp(20), Gravity.CENTER))
+        // A miniatura segue os cantos redondos do fundo.
+        badgeBox.clipToOutline = true
+        badgeBox.addView(thumb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val top = ui.hbox().apply { gravity = Gravity.TOP }
-        top.addView(badgeBox, LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)))
+        top.addView(badgeBox, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
         val col = ui.vbox().apply {
             addView(title)
             addView(line, ui.lp(top = 4))
@@ -190,6 +191,8 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
     }
 
     override fun bind(item: Recent) {
+        // Os snapshots chegam várias vezes por segundo durante uma transferência; cartão que não mudou não refaz nada.
+        if (item == this.item) return
         this.item = item
         var fail: Failure? = null
         var err: String? = null
@@ -199,7 +202,7 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
             is Recent.Day -> return
             is Recent.Live -> {
                 val t = item.t
-                setBadge(typeBadge(t.summary, t.files))
+                setBadge(fileKind(t.summary, t.files), null)
                 ui.setIfChanged(title, t.summary)
                 val live = !t.finished
                 ui.visible(bar, live)
@@ -217,7 +220,7 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
             }
             is Recent.Past -> {
                 val e = item.e
-                setBadge(typeBadge(e.summary, e.files))
+                setBadge(fileKind(e.summary, e.files, e.saved?.openMime), e.saved?.openUri)
                 ui.setIfChanged(title, e.summary)
                 ui.visible(bar, false)
                 if (e.state == TransferState.DONE) {
@@ -241,13 +244,10 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
         ui.setIfChanged(details, err.orEmpty())
         if (!hasDetails) expanded = false
         ui.visible(details, expanded)
-        val full = "$key|$hasDetails"
+        val full = "$key|$hasDetails|${fail != null}"
         if (full != shown) {
             shown = full
             buildActions(key, hasDetails)
-        }
-        if (failed != (fail != null)) {
-            failed = fail != null
             // Falha: contorno avermelhado, para achar de relance o que não chegou.
             view.background = ui.shape(ui.p.surface, 14f, if (fail != null) (ui.p.bad and 0x00FFFFFF) or (0x99 shl 24) else ui.p.border)
         }
@@ -270,13 +270,14 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
             "show" -> pill("Ver na pasta") { past()?.let { act.showFolder(it) } }
         }
         if (hasDetails) {
-            lateinit var more: android.widget.TextView
-            more = ui.button("Detalhes", Ui.Kind.TEXT) {
+            val more = ui.button("", Ui.Kind.TEXT) {}.apply { setPadding(ui.dp(8), 0, ui.dp(8), 0) }
+            fun label() { more.text = if (expanded) "Ocultar detalhes" else "Detalhes" }
+            more.setOnClickListener {
                 expanded = !expanded
                 ui.visible(details, expanded)
-                more.text = if (expanded) "Ocultar detalhes" else "Detalhes"
-            }.apply { setPadding(ui.dp(8), 0, ui.dp(8), 0) }
-            more.text = if (expanded) "Ocultar detalhes" else "Detalhes"
+                label()
+            }
+            label()
             actions.addView(more)
         }
         val any = actions.childCount > 0
@@ -285,9 +286,22 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
         view.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(if (any) 6 else 14))
     }
 
-    private fun setBadge(label: String?) {
-        ui.setIfChanged(badgeText, label.orEmpty())
-        ui.visible(badgeText, label != null)
-        ui.visible(badgeIcon, label == null)
+    /** Ícone do tipo; por cima dele, a miniatura do arquivo recebido quando o sistema tem uma. */
+    private fun setBadge(kind: FileKind, uri: String?) {
+        if (kind != this.kind) {
+            this.kind = kind
+            if (badgeBox.childCount > 1) badgeBox.removeViewAt(0)
+            badgeBox.addView(ui.icon(kind.icon, ui.p.accent, 22), 0, FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER))
+        }
+        if (uri == thumbUri) return
+        thumbUri = uri
+        thumb.setImageBitmap(null)
+        ui.visible(thumb, false)
+        if (uri != null) ui.thumbs.load(uri) {
+            if (thumbUri == uri) {
+                thumb.setImageBitmap(it)
+                ui.visible(thumb, true)
+            }
+        }
     }
 }

@@ -31,6 +31,7 @@ import android.widget.Toast
 /** Paleta, medidas e peças de interface (Views simples, sem AndroidX). */
 class Ui(val ctx: Context, val p: Palette) {
     private val density = ctx.resources.displayMetrics.density
+    val thumbs by lazy { Thumbs(ctx.applicationContext, dp(88)) }
 
     fun dp(v: Int): Int = (v * density + 0.5f).toInt()
     fun dpf(v: Float): Float = v * density
@@ -273,6 +274,41 @@ class ProgressBarView(ctx: Context, private val ui: Ui) : View(ctx) {
     }
 }
 
+/**
+ * Miniaturas dos arquivos recebidos (foto, vídeo, PDF: o que o sistema souber desenhar). Carrega fora da thread
+ * principal e guarda em memória; o que não tem miniatura fica só com o ícone do tipo.
+ */
+class Thumbs(private val ctx: Context, private val px: Int) {
+    private val cache = android.util.LruCache<String, android.graphics.Bitmap>(48)
+    private val missing = HashSet<String>()
+    private val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Chama `done` na thread principal, e só quando há miniatura. */
+    fun load(uri: String, done: (android.graphics.Bitmap) -> Unit) {
+        cache.get(uri)?.let { done(it); return }
+        if (uri in missing) return
+        pool.execute {
+            val bmp = decode(android.net.Uri.parse(uri))
+            main.post { if (bmp != null) { cache.put(uri, bmp); done(bmp) } else missing.add(uri) }
+        }
+    }
+
+    private fun decode(uri: android.net.Uri): android.graphics.Bitmap? = try {
+        ctx.contentResolver.loadThumbnail(uri, android.util.Size(px, px), null)
+    } catch (_: Exception) {
+        // Provedor sem miniatura pronta: tenta decodificar como imagem, já reduzida.
+        try {
+            android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)) { d, info, _ ->
+                d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                d.setTargetSampleSize(maxOf(1, minOf(info.size.width, info.size.height) / px))
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
 /** Linha de uma lista com chave estável: atualiza no lugar (um clique não se perde quando o progresso atualiza 4 vezes por segundo). */
 abstract class RowView<T>(val view: View) {
     abstract fun bind(item: T)
@@ -310,8 +346,6 @@ class Overlay(private val ui: Ui, private val root: FrameLayout) {
     }
 
     fun modal(content: View, onOutside: () -> Unit): Layer = add(content, onOutside, false)
-
-    fun drawer(content: View, onOutside: () -> Unit): Layer = add(content, onOutside, true)
 
     /** Tela cheia por cima da principal (Ajustes): cobre tudo, sem "fora" para tocar; o Voltar chama `onBack`. */
     fun page(content: View, onBack: () -> Unit): Layer = add(content, onBack, true, page = true)
@@ -416,7 +450,7 @@ fun watcher(f: () -> Unit) = object : TextWatcher {
     override fun afterTextChanged(s: Editable?) = f()
 }
 
-enum class Icon { LAPTOP, PHONE, GEAR, PLUS, MORE, SEND, DOWN, UP, FOLDER, FILE, BACK, CLOSE, CHEVRON }
+enum class Icon { LAPTOP, PHONE, GEAR, PLUS, MORE, SEND, DOWN, UP, FOLDER, FILE, BACK, CLOSE, CHEVRON, IMAGE, VIDEO, AUDIO, DOC, ARCHIVE, STACK }
 
 /** Ícones de traço desenhados à mão (sem arquivos de imagem): leves, tingidos pelo tema e do tamanho pedido. */
 class IconView(ctx: Context, private val kind: Icon, color: Int, private val stroke: Float) : View(ctx) {
@@ -461,6 +495,33 @@ class IconView(ctx: Context, private val kind: Icon, color: Int, private val str
             Icon.BACK -> { line(15f, 5f, 8f, 12f); line(8f, 12f, 15f, 19f) }
             Icon.CLOSE -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
             Icon.CHEVRON -> { line(9f, 5f, 16f, 12f); line(16f, 12f, 9f, 19f) }
+            Icon.IMAGE -> {
+                r.set(3f, 5f, 21f, 19f); path.addRoundRect(r, 2f, 2f, android.graphics.Path.Direction.CW)
+                path.addCircle(8.5f, 9.8f, 1.5f, android.graphics.Path.Direction.CW)
+                path.moveTo(3.5f, 17f); path.lineTo(9f, 12.5f); path.lineTo(13f, 16f); path.lineTo(16f, 13.5f); path.lineTo(20.5f, 17.5f)
+            }
+            Icon.VIDEO -> {
+                r.set(3f, 5f, 21f, 19f); path.addRoundRect(r, 2f, 2f, android.graphics.Path.Direction.CW)
+                path.moveTo(10f, 9f); path.lineTo(15.5f, 12f); path.lineTo(10f, 15f); path.close()
+            }
+            Icon.AUDIO -> {
+                line(9f, 17f, 9f, 5.5f); line(9f, 5.5f, 19f, 3.5f); line(19f, 3.5f, 19f, 15.5f)
+                path.addCircle(6.8f, 17f, 2.2f, android.graphics.Path.Direction.CW)
+                path.addCircle(16.8f, 15.5f, 2.2f, android.graphics.Path.Direction.CW)
+            }
+            Icon.DOC -> {
+                path.moveTo(6f, 3f); path.lineTo(14f, 3f); path.lineTo(19f, 8f); path.lineTo(19f, 21f); path.lineTo(6f, 21f); path.close()
+                line(14f, 3f, 14f, 8f); line(14f, 8f, 19f, 8f); line(9f, 13f, 16f, 13f); line(9f, 17f, 16f, 17f)
+            }
+            Icon.ARCHIVE -> {
+                r.set(3.5f, 4f, 20.5f, 8.5f); path.addRoundRect(r, 1f, 1f, android.graphics.Path.Direction.CW)
+                path.moveTo(5f, 8.5f); path.lineTo(5f, 20f); path.lineTo(19f, 20f); path.lineTo(19f, 8.5f)
+                line(10f, 12.5f, 14f, 12.5f)
+            }
+            Icon.STACK -> {
+                r.set(8f, 3f, 20f, 17f); path.addRoundRect(r, 2f, 2f, android.graphics.Path.Direction.CW)
+                path.moveTo(4f, 7.5f); path.lineTo(4f, 19f); path.quadTo(4f, 21f, 6f, 21f); path.lineTo(15.5f, 21f)
+            }
         }
         if (kind != Icon.MORE) c.drawPath(path, paint)
         c.restore()

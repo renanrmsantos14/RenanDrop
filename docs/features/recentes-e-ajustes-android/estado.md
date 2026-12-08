@@ -32,6 +32,13 @@ spec.md, 5 tarefas.
 - Tarefa 4: `--ez seed true` (só debug), `scripts/android-prints.sh` no smoke, skill `verificar-app-android`.
 - Falta: CI verde, prints do emulador no PR, revisão.
 
+## Ícones e miniatura (08/12/2026 11:30)
+Pedido do Renan no meio da etapa 6: "deve usar ícones e preview dos arquivos na UI".
+- O selo de texto ("PDF", "ZIP", "5") virou ícone por tipo: imagem, vídeo, áudio, documento, pacote, vários arquivos, outro.
+- Arquivo recebido que tem endereço guardado (um arquivo só) mostra a miniatura do sistema por cima do ícone (`Thumbs`, fora da thread principal).
+- Sem miniatura: envios (o histórico não guarda o endereço do que foi enviado), recebimento de vários arquivos e tipos que o sistema não desenha.
+- Simplificação do diff: `Format.shortDate` e `Overlay.drawer` removidos (sem uso), cartão igual não é refeito a cada snapshot, tema dos Ajustes só redesenha quando muda.
+
 ## Pendências
 - "Enviar de novo" pede os arquivos outra vez: o histórico não guarda o que foi enviado.
 - Conexões paralelas: cada toque em − ou + reinicia o serviço (sem espera para juntar toques).
