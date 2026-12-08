@@ -39,6 +39,11 @@ Pedido do Renan no meio da etapa 6: "deve usar ícones e preview dos arquivos na
 - Sem miniatura: envios (o histórico não guarda o endereço do que foi enviado), recebimento de vários arquivos e tipos que o sistema não desenha.
 - Simplificação do diff: `Format.shortDate` e `Overlay.drawer` removidos (sem uso), cartão igual não é refeito a cada snapshot, tema dos Ajustes só redesenha quando muda.
 
+## Provado no CI (08/12/2026, commit 784bf90)
+- Compilação, `RecentsTest` e smoke nos emuladores API 34 e 35: verdes.
+- Prints `depois-*.png` (API 35, 320x640): miniatura real em "Foto da praia.jpg", ícone de documento no PDF e na planilha, ícone de pacote no ZIP, claro e escuro; Ajustes em tela cheia.
+- Não provado: toque real em aparelho, miniatura de vídeo e de PDF, "Enviar de novo" até chegar, reinício do serviço com transferência ativa.
+
 ## Pendências
 - "Enviar de novo" pede os arquivos outra vez: o histórico não guarda o que foi enviado.
 - Conexões paralelas: cada toque em − ou + reinicia o serviço (sem espera para juntar toques).
