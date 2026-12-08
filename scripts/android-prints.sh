@@ -42,3 +42,18 @@ tour "" --ez seed true
 adb shell cmd uimode night yes
 tour "-escuro"
 adb shell cmd uimode night no
+
+# Tocar no cartão de um arquivo recebido abre o arquivo no visualizador do sistema.
+adb shell am start -W -S -n "$pkg/.MainActivity"
+sleep 6
+# Sobe um pouco a lista: o cartão sai de baixo do botão "Enviar".
+adb shell input swipe 160 400 160 300 400
+sleep 2
+if bash scripts/android-tap.sh "Foto da praia.jpg"; then
+  shot "recentes-abre" 6
+  adb shell dumpsys activity activities | grep -m 1 -i "ResumedActivity" > smoke/recentes-abre.txt || true
+  cat smoke/recentes-abre.txt
+  adb shell input keyevent KEYCODE_BACK
+else
+  echo "Foto da praia.jpg fora da tela: sem print do toque"
+fi
