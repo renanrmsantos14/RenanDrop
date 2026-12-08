@@ -1,13 +1,13 @@
 # UI do zero (PC e Android)
 
 - Nível: 2 (várias telas em duas plataformas, pedido aberto)
-- Etapa: 6 de 7 Revisar e verificar
-- Próximo passo: CI do PR (cargo + prints do emulador), depois QA do Renan e merge · sozinho até o CI
-- Branch e PR: t3/refazer-ui-do-zero · ainda não
+- Etapa: 7 de 7 Entregar
+- Próximo passo: QA do Renan no PC e no celular, depois merge · com Renan
+- Branch e PR: t3/refazer-ui-do-zero · https://github.com/renanrmsantos14/RenanDrop/pull/20
 - Protótipo: A · Aparelhos em destaque (`prints/proto-A.png`); B e C descartadas. Referências: LocalSend, Packet, Warp (Flathub)
 - Go: 08/12/2026 08:48 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 08/12/2026 09:09
+- Atualizado: 08/12/2026 09:22
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -54,4 +54,6 @@
 - Mock do PC (`scripts/ui-mock/index.html`) duplica a estrutura de `app/ui/index.html`: mudou um, mude o outro.
 
 ## Retro
--
+- Funcionou: mock em `scripts/ui-mock` + Chromium `--headless=old` deu prints do PC sem compilar; revisão Opus pegou a escala do drag no Linux antes do PR.
+- Travou: PR em conflito com a `main` (#19) não dispara o android-smoke; o primeiro print do emulador saiu coberto pelo diálogo de notificação (corrigido no workflow).
+- Próxima vez: mesclar a `main` antes de abrir o PR; prova de arraste real precisa de Xvfb com duas instâncias, que ainda não existe no CI.
