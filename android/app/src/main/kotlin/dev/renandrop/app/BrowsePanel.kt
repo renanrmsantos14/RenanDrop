@@ -10,14 +10,14 @@ import dev.renandrop.protocol.RemoteRoot
 
 /**
  * Conteúdo do modal "Pastas do PC": lista as pastas que o PC liberou, entra nelas, busca no nível atual
- * e baixa um arquivo por vez para a pasta de recebimento (o download aparece em Transferências).
+ * e baixa um arquivo por vez para a pasta de recebimento (o download aparece em Recentes).
  */
 class BrowsePanel(ctx: Context, private val ui: Ui, private val engine: Engine, private val peer: PeerRow, box: LinearLayout, close: () -> Unit) {
     private val crumb = ui.muted("Pastas liberadas", 13f)
     private val search = ui.input("Buscar nesta pasta")
     private val status = ui.muted("", 13f)
     private val rows = ui.vbox()
-    private val up = ui.button("Voltar", Ui.Kind.GHOST) { goUp() }
+    private val up = ui.button("Voltar", Ui.Kind.TEXT) { goUp() }
 
     private var root: RemoteRoot? = null
     private var path = ""
@@ -76,7 +76,7 @@ class BrowsePanel(ctx: Context, private val ui: Ui, private val engine: Engine, 
     private fun tap(r: RemoteRoot, e: RemoteEntry) {
         if (e.dir) return open(r, RemotePath.child(path, e.name))
         engine.pull(peer.id, r.id, RemotePath.child(path, e.name), e.size)
-        ui.toast("Baixando ${e.name}. Acompanhe em Transferências.")
+        ui.toast("Baixando ${e.name}. Acompanhe em Recentes.")
     }
 
     private fun render() {
@@ -110,8 +110,9 @@ class BrowsePanel(ctx: Context, private val ui: Ui, private val engine: Engine, 
         minimumHeight = ui.dp(48)
         setPadding(ui.dp(12), ui.dp(6), ui.dp(8), ui.dp(6))
         background = ui.shape(ui.p.surface2, 12f, ui.p.border)
+        addView(ui.icon(if (e.dir) Icon.FOLDER else Icon.FILE, if (e.dir) ui.p.accent else ui.p.muted, 22), LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)).apply { marginEnd = ui.dp(12) })
         val info = ui.vbox()
-        info.addView(ui.text((if (e.dir) "📁  " else "📄  ") + e.name, 15f).apply { maxLines = 2 })
+        info.addView(ui.text(e.name, 15f).apply { maxLines = 2 })
         if (!e.dir) info.addView(ui.muted(Format.bytes(e.size), 12f))
         addView(info, ui.lp(w = 0, weight = 1f))
         if (e.dir) {
@@ -119,9 +120,9 @@ class BrowsePanel(ctx: Context, private val ui: Ui, private val engine: Engine, 
             isFocusable = true
             contentDescription = "Abrir ${e.name}"
             setOnClickListener { act() }
-            addView(ui.muted("›", 20f).apply { setPadding(ui.dp(8), 0, ui.dp(4), 0) })
+            addView(ui.icon(Icon.CHEVRON, ui.p.muted, 20), LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply { marginEnd = ui.dp(4) })
         } else {
-            addView(ui.button("Baixar", Ui.Kind.SECONDARY) { act() }.apply { contentDescription = "Baixar ${e.name}" })
+            addView(ui.button("Baixar", Ui.Kind.TEXT) { act() }.apply { contentDescription = "Baixar ${e.name}" })
         }
     }
 }

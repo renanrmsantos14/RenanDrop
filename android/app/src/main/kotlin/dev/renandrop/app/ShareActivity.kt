@@ -50,12 +50,12 @@ class ShareActivity : Activity() {
             finish()
         })
         val sheet = ui.vbox().apply {
-            background = ui.shape(ui.p.surface, 20f, ui.p.border)
+            background = ui.sheetShape()
             isClickable = true
             setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(16))
         }
-        sheet.addView(ui.text("Enviar com o RenanDrop", 17f, bold = true))
-        sheet.addView(panel.view, ui.lp(top = 12))
+        sheet.addView(ui.text("Enviar para…", 18f, bold = true))
+        sheet.addView(panel.view, ui.lp(top = 8))
         val scroll = ScrollView(this).apply { overScrollMode = ScrollView.OVER_SCROLL_NEVER; addView(sheet) }
         val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
         root.addView(scroll, lp)

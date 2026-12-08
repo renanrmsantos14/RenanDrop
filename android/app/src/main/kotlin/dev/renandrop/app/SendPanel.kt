@@ -2,8 +2,12 @@ package dev.renandrop.app
 
 import android.os.Handler
 import android.os.Looper
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.view.View
+import android.view.ViewGroup
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.renandrop.protocol.Route
@@ -37,7 +41,7 @@ class SendPanel(
         view.addView(ui.gap(10))
         view.addView(list)
         empty.addView(ui.muted("Nenhum aparelho pareado ainda."))
-        empty.addView(ui.button("Parear um aparelho", Ui.Kind.SECONDARY) { onPairFirst() }, ui.lp(top = 8))
+        empty.addView(ui.button("Parear / adicionar aparelho", Ui.Kind.SECONDARY) { onPairFirst() }, ui.lp(top = 8))
         view.addView(empty)
         view.addView(error, ui.lp(top = 8))
         view.addView(send, ui.lp(top = 12))
@@ -114,28 +118,59 @@ class SendPanel(
         }
     }
 
-    private inner class CheckRow(item: PeerRow) : RowView<PeerRow>(ui.vbox()) {
+    /** Linha de aparelho: ícone, nome, estado e caixa de seleção; a linha inteira é o alvo do toque. */
+    private inner class CheckRow(item: PeerRow) : RowView<PeerRow>(ui.hbox()) {
         private var id = item.id
         private var silent = false
-        private val box: CheckBox = ui.check("", false) { v ->
-            if (!silent) {
+        private val box = CheckBox(ui.ctx).apply {
+            buttonTintList = ColorStateList.valueOf(ui.p.accent)
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        private val name = ui.text("", 15f, bold = true)
+        private val sub: TextView = ui.muted("", 12f)
+        private val iconHolder = FrameLayout(ui.ctx)
+        private var iconKey: String? = null
+
+        init {
+            val row = view as LinearLayout
+            row.minimumHeight = ui.dp(60)
+            row.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6))
+            row.isClickable = true
+            row.isFocusable = true
+            row.background = ui.ripple(ui.shape(Color.TRANSPARENT, 12f))
+            row.addView(iconHolder, LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)))
+            val col = ui.vbox().apply {
+                addView(name)
+                addView(sub, ui.lp(top = 2))
+            }
+            row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12) })
+            row.addView(box)
+            row.setOnClickListener {
+                val v = !box.isChecked
+                box.isChecked = v
                 touched = true
                 if (v) selected.add(id) else selected.remove(id)
                 refreshButton()
             }
         }
-        private val sub: TextView = ui.muted("", 12f)
-
-        init {
-            (view as LinearLayout).addView(box)
-            view.addView(sub)
-            sub.setPadding(ui.dp(48), 0, 0, ui.dp(4))
-        }
 
         override fun bind(item: PeerRow) {
             id = item.id
-            ui.setIfChanged(box, item.name)
-            ui.setIfChanged(sub, if (item.online) "Online · ${routeLabel(item.route ?: Route.LAN)}" else "Offline: o envio espera ele voltar")
+            val key = "${isPhoneName(item.name)}|${item.online}"
+            if (key != iconKey) {
+                iconKey = key
+                iconHolder.removeAllViews()
+                iconHolder.addView(
+                    ui.iconCircle(if (isPhoneName(item.name)) Icon.PHONE else Icon.LAPTOP, 40, item.online),
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                )
+            }
+            ui.setIfChanged(name, item.name)
+            val st = if (item.online) "Pronto · ${routeLabel(item.route ?: Route.LAN)}" else "Fora da rede: o envio espera ele voltar"
+            ui.setIfChanged(sub, st)
+            view.contentDescription = "${item.name}, $st"
             silent = true
             box.isChecked = item.id in selected
             silent = false

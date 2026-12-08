@@ -6,11 +6,9 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -44,7 +42,7 @@ class Ui(val ctx: Context, val p: Palette) {
         if (stroke != 0) setStroke(maxOf(1, dp(1)), stroke)
     }
 
-    private fun ripple(content: android.graphics.drawable.Drawable): android.graphics.drawable.Drawable =
+    fun ripple(content: android.graphics.drawable.Drawable): android.graphics.drawable.Drawable =
         RippleDrawable(ColorStateList.valueOf(if (p.dark) 0x33FFFFFF else 0x22000000), content, null)
 
     fun text(s: CharSequence, sp: Float = 14f, color: Int = p.text, bold: Boolean = false): TextView = TextView(ctx).apply {
@@ -71,27 +69,27 @@ class Ui(val ctx: Context, val p: Palette) {
     fun gap(h: Int): View = View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, dp(h)) }
 
     fun card(padding: Int = 16): LinearLayout = vbox().apply {
-        background = shape(p.surface, 16f, p.border)
+        background = shape(p.surface, 14f, p.border)
         setPadding(dp(padding), dp(padding), dp(padding), dp(padding))
     }
 
-    enum class Kind { PRIMARY, SECONDARY, DANGER, GHOST }
+    enum class Kind { PRIMARY, SECONDARY, DANGER, GHOST, TEXT }
 
     fun button(label: String, kind: Kind = Kind.SECONDARY, onClick: () -> Unit): TextView = TextView(ctx).apply {
         text = label
         textSize = 14f
         gravity = Gravity.CENTER
-        minHeight = dp(44)
-        minimumWidth = dp(44)
+        minHeight = dp(48)
+        minimumWidth = dp(48)
         setPadding(dp(16), 0, dp(16), 0)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         isClickable = true
         isFocusable = true
         val bg: android.graphics.drawable.Drawable = when (kind) {
-            Kind.PRIMARY -> GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(p.accent, p.accent2)).apply { cornerRadius = dpf(12f) }
+            Kind.PRIMARY -> shape(p.accent, 12f)
             Kind.SECONDARY -> shape(p.surface2, 12f, p.border)
             Kind.DANGER -> shape(p.surface2, 12f, p.border)
-            Kind.GHOST -> shape(Color.TRANSPARENT, 12f)
+            Kind.GHOST, Kind.TEXT -> shape(Color.TRANSPARENT, 12f)
         }
         background = ripple(bg)
         setTextColor(
@@ -99,20 +97,47 @@ class Ui(val ctx: Context, val p: Palette) {
                 Kind.PRIMARY -> p.onAccent
                 Kind.DANGER -> p.bad
                 Kind.GHOST -> p.muted
+                Kind.TEXT -> p.accent
                 else -> p.text
             },
         )
         setOnClickListener { onClick() }
     }
 
-    fun avatar(name: String, sizeDp: Int = 44): TextView = TextView(ctx).apply {
-        text = Format.initial(name)
-        textSize = sizeDp * 0.4f
-        gravity = Gravity.CENTER
-        setTextColor(p.onAccent)
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(p.accent, p.accent2)).apply { shape = GradientDrawable.OVAL }
+    /** Círculo suave com um ícone dentro (aparelho, ação). */
+    fun iconCircle(kind: Icon, sizeDp: Int = 48, active: Boolean = true, description: String? = null): FrameLayout = FrameLayout(ctx).apply {
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (active) p.accentSoft else p.surface2)
+        }
         layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        addView(icon(kind, if (active) p.accent else p.muted, sizeDp / 2, description), FrameLayout.LayoutParams(dp(sizeDp / 2), dp(sizeDp / 2), Gravity.CENTER))
+        if (description == null) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    fun icon(kind: Icon, color: Int = p.text, sizeDp: Int = 24, description: String? = null): IconView = IconView(ctx, kind, color, dpf(1.8f)).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        if (description != null) contentDescription = description else importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    /** Botão só com ícone, alvo de 48 dp. */
+    fun iconButton(kind: Icon, description: String, color: Int = p.text, onClick: () -> Unit): FrameLayout = FrameLayout(ctx).apply {
+        minimumWidth = dp(48)
+        minimumHeight = dp(48)
+        isClickable = true
+        isFocusable = true
+        contentDescription = description
+        background = ripple(shape(Color.TRANSPARENT, 24f))
+        addView(icon(kind, color, 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        setOnClickListener { onClick() }
+    }
+
+    /** Folha de baixo: cantos arredondados só em cima. */
+    fun sheetShape(): GradientDrawable = GradientDrawable().apply {
+        setColor(p.surface)
+        val r = dpf(20f)
+        cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
     }
 
     fun input(hint: String, value: String = "", lines: Int = 1): EditText = EditText(ctx).apply {
@@ -145,18 +170,32 @@ class Ui(val ctx: Context, val p: Palette) {
             addView(text(label, 15f))
             if (hint != null) addView(muted(hint, 12f).apply { setPadding(0, dp(2), 0, 0) })
         }
-        addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(12) })
         addView(
             Switch(ctx).apply {
+                contentDescription = label
                 isChecked = checked
                 thumbTintList = ColorStateList.valueOf(if (checked) p.accent else p.muted)
-                trackTintList = ColorStateList.valueOf(p.border)
+                trackTintList = ColorStateList.valueOf(if (checked) p.accentSoft else p.border)
                 setOnCheckedChangeListener { b, v ->
                     (b as Switch).thumbTintList = ColorStateList.valueOf(if (v) p.accent else p.muted)
+                    b.trackTintList = ColorStateList.valueOf(if (v) p.accentSoft else p.border)
                     onChange(v)
                 }
             },
         )
+    }
+
+    /** Linha de menu: ícone opcional e rótulo, alvo de 52 dp. */
+    fun menuRow(icon: Icon?, label: String, color: Int = p.text, onClick: () -> Unit): View = hbox().apply {
+        minimumHeight = dp(52)
+        setPadding(dp(8), 0, dp(8), 0)
+        isClickable = true
+        isFocusable = true
+        background = ripple(shape(Color.TRANSPARENT, 12f))
+        if (icon != null) addView(icon(icon, color, 22), LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(14) })
+        addView(text(label, 15f, color))
+        setOnClickListener { onClick() }
     }
 
     fun toast(msg: String) {
@@ -164,13 +203,13 @@ class Ui(val ctx: Context, val p: Palette) {
     }
 
     /** Versão discreta no canto: não captura toque nem foco e não cobre o conteúdo (as telas deixam margem embaixo). */
-    fun versionBadge(insets: Rect): TextView = text(Format.buildLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILT_AT), 10f, p.muted).apply {
+    fun versionBadge(insets: Rect, gravity: Int = Gravity.BOTTOM or Gravity.END): TextView = text(Format.buildLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILT_AT), 10f, p.muted).apply {
         alpha = 0.7f
         isClickable = false
         isFocusable = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
-            .apply { setMargins(0, 0, dp(10) + insets.right, dp(4) + insets.bottom) }
+        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, gravity)
+            .apply { setMargins(dp(10) + insets.left, 0, dp(10) + insets.right, dp(4) + insets.bottom) }
     }
 
     fun setIfChanged(t: TextView, s: CharSequence) {
@@ -213,7 +252,7 @@ class ProgressBarView(ctx: Context, private val ui: Ui) : View(ctx) {
         if (percent > 0) {
             val w = maxOf(height.toFloat(), width * percent / 100f)
             rect.set(0f, 0f, w, height.toFloat())
-            fill.shader = LinearGradient(0f, 0f, w, 0f, color, ui.p.accent2.takeIf { color == ui.p.accent } ?: color, Shader.TileMode.CLAMP)
+            fill.color = color
             c.drawRoundRect(rect, r, r, fill)
         }
     }
@@ -245,7 +284,7 @@ class KeyedList<T>(private val box: LinearLayout, private val key: (T) -> String
 
 /** Camadas por cima da tela (modal e gaveta): toque fora chama `onOutside`; o painel consome os toques dentro. */
 class Overlay(private val ui: Ui, private val root: FrameLayout) {
-    class Layer(val view: FrameLayout, val onOutside: () -> Unit, val drawer: Boolean)
+    class Layer(val view: FrameLayout, val onOutside: () -> Unit, val drawer: Boolean, val sheet: Boolean = false)
 
     private val layers = ArrayList<Layer>()
     private var insets = Rect()
@@ -259,7 +298,10 @@ class Overlay(private val ui: Ui, private val root: FrameLayout) {
 
     fun drawer(content: View, onOutside: () -> Unit): Layer = add(content, onOutside, true)
 
-    private fun add(content: View, onOutside: () -> Unit, drawer: Boolean): Layer {
+    /** Folha que sobe da borda de baixo (menus e "Enviar para…"). */
+    fun sheet(content: View, onOutside: () -> Unit): Layer = add(content, onOutside, false, sheet = true)
+
+    private fun add(content: View, onOutside: () -> Unit, drawer: Boolean, sheet: Boolean = false): Layer {
         val layer = FrameLayout(ui.ctx).apply {
             setBackgroundColor(ui.p.scrim)
             setPadding(insets.left, insets.top, insets.right, insets.bottom)
@@ -268,15 +310,15 @@ class Overlay(private val ui: Ui, private val root: FrameLayout) {
             alpha = 0f
         }
         val metrics = ui.ctx.resources.displayMetrics
-        val panelW = if (drawer) minOf(ui.dp(380), (metrics.widthPixels * 0.9f).toInt()) else minOf(ui.dp(420), metrics.widthPixels - ui.dp(32))
+        val panelW = if (sheet) minOf(ui.dp(560), metrics.widthPixels) else if (drawer) minOf(ui.dp(380), (metrics.widthPixels * 0.9f).toInt()) else minOf(ui.dp(420), metrics.widthPixels - ui.dp(32))
         content.isClickable = true
         layer.addView(
             content,
-            FrameLayout.LayoutParams(panelW, if (drawer) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT, if (drawer) Gravity.END else Gravity.CENTER)
-                .apply { if (!drawer) setMargins(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)) },
+            FrameLayout.LayoutParams(panelW, if (drawer) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT, if (sheet) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else if (drawer) Gravity.END else Gravity.CENTER)
+                .apply { if (!drawer && !sheet) setMargins(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)) },
         )
         root.addView(layer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val l = Layer(layer, onOutside, drawer)
+        val l = Layer(layer, onOutside, drawer, sheet)
         layers.add(l)
         animate(l, true)
         return l
@@ -296,7 +338,7 @@ class Overlay(private val ui: Ui, private val root: FrameLayout) {
 
     private fun animate(l: Layer, show: Boolean, end: () -> Unit = {}) {
         val panel = l.view.getChildAt(0)
-        val shift = if (l.drawer) ui.dp(48).toFloat() else ui.dp(16).toFloat()
+        val shift = if (l.drawer) ui.dp(48).toFloat() else if (l.sheet) ui.dp(64).toFloat() else ui.dp(16).toFloat()
         ValueAnimator.ofFloat(if (show) 0f else 1f, if (show) 1f else 0f).apply {
             duration = 160
             addUpdateListener {
@@ -351,4 +393,55 @@ fun watcher(f: () -> Unit) = object : TextWatcher {
     override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
     override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
     override fun afterTextChanged(s: Editable?) = f()
+}
+
+enum class Icon { LAPTOP, PHONE, GEAR, PLUS, MORE, SEND, DOWN, UP, FOLDER, FILE, BACK, CLOSE, CHEVRON }
+
+/** Ícones de traço desenhados à mão (sem arquivos de imagem): leves, tingidos pelo tema e do tamanho pedido. */
+class IconView(ctx: Context, private val kind: Icon, color: Int, private val stroke: Float) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.STROKE
+        strokeWidth = stroke
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val path = android.graphics.Path()
+    private val r = RectF()
+
+    override fun onDraw(c: Canvas) {
+        val u = minOf(width, height) / 24f
+        c.save()
+        c.translate((width - 24 * u) / 2f, (height - 24 * u) / 2f)
+        c.scale(u, u)
+        paint.strokeWidth = stroke / u
+        path.reset()
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) { path.moveTo(x1, y1); path.lineTo(x2, y2) }
+        when (kind) {
+            Icon.LAPTOP -> { r.set(4f, 5f, 20f, 16f); path.addRoundRect(r, 1.5f, 1.5f, android.graphics.Path.Direction.CW); line(2f, 19.5f, 22f, 19.5f) }
+            Icon.PHONE -> { r.set(7f, 2.5f, 17f, 21.5f); path.addRoundRect(r, 2.5f, 2.5f, android.graphics.Path.Direction.CW); line(10.5f, 18.5f, 13.5f, 18.5f) }
+            Icon.GEAR -> {
+                path.addCircle(12f, 12f, 3.2f, android.graphics.Path.Direction.CW)
+                path.addCircle(12f, 12f, 7.2f, android.graphics.Path.Direction.CW)
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    val cs = Math.cos(a).toFloat()
+                    val sn = Math.sin(a).toFloat()
+                    line(12f + cs * 7.2f, 12f + sn * 7.2f, 12f + cs * 9.8f, 12f + sn * 9.8f)
+                }
+            }
+            Icon.PLUS -> { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f) }
+            Icon.MORE -> { paint.style = Paint.Style.FILL; for (y in floatArrayOf(5f, 12f, 19f)) c.drawCircle(12f, y, 1.8f, paint) }
+            Icon.SEND -> { path.moveTo(21f, 3f); path.lineTo(3f, 10.5f); path.lineTo(10f, 13f); path.lineTo(12.5f, 20f); path.close(); line(21f, 3f, 10f, 13f) }
+            Icon.DOWN -> { line(12f, 4f, 12f, 16f); line(6.5f, 10.5f, 12f, 16f); line(17.5f, 10.5f, 12f, 16f); line(5f, 20f, 19f, 20f) }
+            Icon.UP -> { line(12f, 17f, 12f, 5f); line(6.5f, 10.5f, 12f, 5f); line(17.5f, 10.5f, 12f, 5f); line(5f, 20f, 19f, 20f) }
+            Icon.FOLDER -> { path.moveTo(3f, 7f); path.lineTo(3f, 18f); path.lineTo(21f, 18f); path.lineTo(21f, 8f); path.lineTo(12f, 8f); path.lineTo(10f, 5.5f); path.lineTo(4.5f, 5.5f); path.close() }
+            Icon.FILE -> { path.moveTo(6f, 3f); path.lineTo(14f, 3f); path.lineTo(19f, 8f); path.lineTo(19f, 21f); path.lineTo(6f, 21f); path.close(); line(14f, 3f, 14f, 8f); line(14f, 8f, 19f, 8f) }
+            Icon.BACK -> { line(15f, 5f, 8f, 12f); line(8f, 12f, 15f, 19f) }
+            Icon.CLOSE -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
+            Icon.CHEVRON -> { line(9f, 5f, 16f, 12f); line(16f, 12f, 9f, 19f) }
+        }
+        if (kind != Icon.MORE) c.drawPath(path, paint)
+        c.restore()
+    }
 }
