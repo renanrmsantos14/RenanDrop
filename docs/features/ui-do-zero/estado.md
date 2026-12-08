@@ -2,12 +2,12 @@
 
 - Nível: 2 (várias telas em duas plataformas, pedido aberto)
 - Etapa: 6 de 7 Revisar e verificar
-- Próximo passo: CI (cargo + prints do emulador) e code-review Opus · sozinho
+- Próximo passo: CI do PR (cargo + prints do emulador), depois QA do Renan e merge · sozinho até o CI
 - Branch e PR: t3/refazer-ui-do-zero · ainda não
 - Protótipo: A · Aparelhos em destaque (`prints/proto-A.png`); B e C descartadas. Referências: LocalSend, Packet, Warp (Flathub)
 - Go: 08/12/2026 08:48 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 08/12/2026 08:57
+- Atualizado: 08/12/2026 09:09
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -32,13 +32,25 @@
 | 3 | PC: Configurações, modais (código, aceite, descartar) e popup de atualização no novo visual | 1 | 8, 9 | verificar-app-pc 5, 9, 10; prints | Sonnet | feito · prints mock |
 | 4 | Android: tokens (`Palette`, `Ui`, `Components`), tela principal com grade, Recentes e botão Enviar | - | 10, 11, 14 | `assembleDebug lintDebug testDebugUnitTest`; prints no emulador se houver RAM, senão não provado | Sonnet | feito · compile/lint/testes locais ok; prints no CI |
 | 5 | Android: folha Enviar para (SendPanel/ShareActivity), Pastas do PC, Ajustes e diálogos | 4 | 12, 13 | idem 4; interoperabilidade `:protocol:test` | Sonnet | feito · idem 4 |
-| 6 | Revisão (code-review Opus com a spec), qualidade, verificar-app-pc/android atualizadas, ux-audit Fluxo | 1–5 | todos | tabela de cenários marcada | Opus | pendente |
+| 6 | Revisão (code-review Opus com a spec), qualidade, verificar-app-pc/android atualizadas, ux-audit Fluxo | 1–5 | todos | tabela de cenários marcada | Opus | feito · revisão Opus (17 achados corrigidos), qualidade 2 passadas (a315ccc), skills de verificação atualizadas |
+
+## Cenários
+| # | Resultado |
+|---|---|
+| 1, 2 | passou (mock: destaque do cartão e painel Enviar para…); arraste real Linux/Windows não provado |
+| 3, 5, 6, 7 | passou (mock, prints); fluxo com duas instâncias (Xvfb) não provado |
+| 4 | não provado (`--send` real) |
+| 8, 9 | passou (mock: Configurações, descartar, popup) |
+| 10–13 | compila, lint e testes unitários passam; tela no emulador vem do android-smoke do PR |
+| 14 | depende dos prints claro/escuro do android-smoke |
+| Segurança | sem superfície nova: textContent em todo dado de par, innerHTML só com ícones constantes, confirmações preservadas |
 
 ## Pendências e fora de escopo
 - Protocolo, core em Rust e motor de transferência ficam como estão (só UI).
 
 - Ícone PC/celular: o protocolo não informa o tipo; PC usa sempre notebook, Android adivinha pelo nome.
-- Android: "Pastas do PC" só aparece com o aparelho online; pasta é enviada por aparelho (menu), não para vários de uma vez.
+- Android: "Pastas do PC" só aparece com o aparelho online.
+- Baixa (revisão): no PC, mouse solto fora da janela deixa `held` true até o próximo mouseup e adia o redesenho.
 - Mock do PC (`scripts/ui-mock/index.html`) duplica a estrutura de `app/ui/index.html`: mudou um, mude o outro.
 
 ## Retro
