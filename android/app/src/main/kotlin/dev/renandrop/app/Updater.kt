@@ -37,6 +37,7 @@ object Updater {
     private val main = Handler(Looper.getMainLooper())
     private var lastCheck = 0L
     private var checking = false
+    private var waiting: ((Boolean?) -> Unit)? = null
 
     private const val API = "https://api.github.com/repos/renanrmsantos14/renandrop/releases?per_page=10"
     private const val APK = "RenanDrop.apk"
@@ -47,13 +48,27 @@ object Updater {
     private fun set(s: State) = main.post { state = s; onChange?.invoke(s) }
     private fun fail(msg: String) = main.post { onError?.invoke(msg) }
 
-    /** Procura em segundo plano; silencioso em erro (sem rede não é problema do usuário). */
-    fun check(current: String = BuildConfig.VERSION_NAME) {
+    /**
+     * Procura em segundo plano. Ao abrir o app é silencioso em erro (sem rede não é problema do usuário) e respeita o intervalo.
+     * Com [force] (botão "Verificar atualizações") procura na hora, e [done] recebe na thread principal: `true` há versão nova,
+     * `false` já está na mais recente, `null` não deu para consultar.
+     */
+    fun check(current: String = BuildConfig.VERSION_NAME, force: Boolean = false, done: ((Boolean?) -> Unit)? = null) {
+        if (state !is State.Idle) {
+            done?.invoke(true)
+            return
+        }
+        if (checking) {
+            if (done != null) waiting = done
+            return
+        }
         val now = SystemClock.elapsedRealtime()
-        if (checking || state !is State.Idle || (lastCheck != 0L && now - lastCheck < INTERVAL_MS)) return
+        if (!force && lastCheck != 0L && now - lastCheck < INTERVAL_MS) return
         checking = true
         lastCheck = now
+        waiting = done
         Thread {
+            var found: Boolean? = false
             try {
                 val arr = JSONArray(get(API))
                 for (i in 0 until arr.length()) {
@@ -70,13 +85,21 @@ object Updater {
                     val verUrl = urls[VERSION_ASSET] ?: continue
                     // O release mais novo com APK decide: se ele não é maior, não há atualização.
                     val v = get(verUrl).trim()
-                    if (isNewer(v, current)) set(State.Available(v, apk, sums))
+                    if (isNewer(v, current)) {
+                        set(State.Available(v, apk, sums))
+                        found = true
+                    }
                     break
                 }
             } catch (_: Exception) {
                 lastCheck = 0L
+                found = null
             } finally {
-                main.post { checking = false }
+                main.post {
+                    checking = false
+                    waiting?.invoke(found)
+                    waiting = null
+                }
             }
         }.start()
     }
