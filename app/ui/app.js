@@ -302,7 +302,6 @@ function openSendMenu() {
   renderPeers();
   drawMenu();
   $("menu-host").querySelector("button:not(:disabled)")?.focus();
-  $("btn-send").setAttribute("aria-expanded", "true");
 }
 async function pickToSend(folder) {
   closeMenu();

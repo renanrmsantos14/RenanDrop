@@ -21,7 +21,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -152,16 +151,6 @@ class Ui(val ctx: Context, val p: Palette) {
         setPadding(dp(14), dp(10), dp(14), dp(10))
         background = shape(p.surface2, 12f, p.border)
         highlightColor = p.accent
-    }
-
-    fun check(label: String, checked: Boolean, onChange: (Boolean) -> Unit): CheckBox = CheckBox(ctx).apply {
-        text = label
-        textSize = 15f
-        setTextColor(p.text)
-        isChecked = checked
-        minHeight = dp(48)
-        buttonTintList = ColorStateList.valueOf(p.accent)
-        setOnCheckedChangeListener { _, v -> onChange(v) }
     }
 
     fun switchRow(label: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit): View = hbox().apply {

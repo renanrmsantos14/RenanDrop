@@ -78,7 +78,6 @@ class PullRefresh(ui: Ui, private val scroll: ScrollView, private val onRefresh:
                 multi = true
                 if (pulling) release(false)
             }
-            MotionEvent.ACTION_POINTER_UP -> Unit
             MotionEvent.ACTION_CANCEL -> if (pulling) release(false)
             MotionEvent.ACTION_UP -> if (pulling) release(pull >= trigger)
         }

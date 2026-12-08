@@ -324,7 +324,6 @@ class MainActivity : Activity(), RowActions {
 
     // ───────────── Enviar ─────────────
 
-    /** `target`: aparelho que já recebe o envio (toque no cartão); `null` abre a folha "Enviar para…". */
     /** Botão flutuante: pergunta se vai enviar arquivos ou uma pasta (a pasta também vai para vários aparelhos). */
     private fun chooseWhatToSend() {
         var layer: Overlay.Layer? = null
