@@ -16,18 +16,18 @@ fun isDarkTheme(mode: ThemeMode, systemDark: Boolean): Boolean = when (mode) {
     ThemeMode.DARK -> true
 }
 
-/** Mesma paleta azul/violeta do app do PC. */
+/** Tokens da UI nova: claro/escuro do sistema, azul único como destaque, fonte do sistema. */
 class Palette(val dark: Boolean) {
-    val bg = Color.parseColor(if (dark) "#0F121B" else "#F4F6FB")
-    val surface = Color.parseColor(if (dark) "#171B27" else "#FFFFFF")
-    val surface2 = Color.parseColor(if (dark) "#1F2433" else "#EEF1F8")
-    val border = Color.parseColor(if (dark) "#2A3042" else "#DDE2EE")
-    val text = Color.parseColor(if (dark) "#ECEFF7" else "#161A26")
-    val muted = Color.parseColor(if (dark) "#98A1BA" else "#667089")
-    val accent = Color.parseColor(if (dark) "#6B8BFF" else "#3F6BFF")
-    val accent2 = Color.parseColor(if (dark) "#9A79FF" else "#7A4DFF")
-    val ok = Color.parseColor(if (dark) "#4CD08A" else "#158A52")
-    val bad = Color.parseColor(if (dark) "#FF7584" else "#C62F3E")
+    val bg = Color.parseColor(if (dark) "#121316" else "#F5F6F8")
+    val surface = Color.parseColor(if (dark) "#1C1D21" else "#FFFFFF")
+    val surface2 = Color.parseColor(if (dark) "#26282D" else "#EEF0F3")
+    val border = Color.parseColor(if (dark) "#33363D" else "#E0E3E9")
+    val text = Color.parseColor(if (dark) "#ECEDEF" else "#1B1E24")
+    val muted = Color.parseColor(if (dark) "#A3A8B2" else "#5B626E")
+    val accent = Color.parseColor(if (dark) "#6AA0FF" else "#1F5FE0")
+    val accentSoft = Color.parseColor(if (dark) "#1F2E4D" else "#E4ECFD")
+    val ok = Color.parseColor(if (dark) "#4CD08A" else "#15803D")
+    val bad = Color.parseColor(if (dark) "#FF8A94" else "#C62828")
     val scrim = Color.argb(115, 8, 10, 18)
-    val onAccent = Color.WHITE
+    val onAccent = Color.parseColor(if (dark) "#0B1220" else "#FFFFFF")
 }
