@@ -166,7 +166,7 @@ class Notifier(private val ctx: Context) {
     private fun sent(id: Int, e: HistoryEntry) {
         nm.notify(
             id,
-            builder(CH_DONE).setContentTitle("Enviado para ${e.peer}")
+            builder(CH_DONE).setContentTitle("Entregue para ${e.peer}")
                 .setContentText("${e.summary} · ${Format.bytes(e.bytes)}")
                 .setContentIntent(openApp(2)).setAutoCancel(true).setTimeoutAfter(30_000).build(),
         )

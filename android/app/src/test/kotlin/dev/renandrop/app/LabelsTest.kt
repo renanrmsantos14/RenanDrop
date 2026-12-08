@@ -48,7 +48,8 @@ class LabelsTest {
         assertEquals(100, percentOf(info(TransferState.DONE)))
         val parts = metaParts(info(TransferState.SENDING, bytes = 1024, total = 2048, speed = 1024.0))
         assertEquals(listOf("Enviando", "1,0 KB de 2,0 KB", "1,0 KB/s"), parts)
-        assertEquals(listOf("Concluído"), metaParts(info(TransferState.DONE)))
+        assertEquals(listOf("Entregue"), metaParts(info(TransferState.DONE)))
+        assertEquals(listOf("Concluído"), metaParts(info(TransferState.DONE, dir = Direction.RECV)))
     }
 
     @Test

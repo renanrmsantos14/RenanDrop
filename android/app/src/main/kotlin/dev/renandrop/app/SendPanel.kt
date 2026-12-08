@@ -19,7 +19,8 @@ import dev.renandrop.protocol.Route
 class SendPanel(
     private val ui: Ui,
     private val engine: Engine,
-    private val onSent: () -> Unit,
+    /** Recebe os ids dos envios (um por aparelho) para acompanhar até a entrega. */
+    private val onSent: (List<String>) -> Unit,
     private val onPairFirst: () -> Unit,
     /** Quando informados, a folha mostra "+ Arquivos" e "+ Pasta" para acrescentar itens à seleção. */
     private val onAddFiles: (() -> Unit)? = null,
@@ -135,9 +136,9 @@ class SendPanel(
         sending = true
         error.visibility = View.GONE
         refreshButton()
-        engine.send(s, selected.toList()) { err ->
+        engine.send(s, selected.toList()) { err, ids ->
             sending = false
-            if (err == null) onSent() else {
+            if (err == null) onSent(ids) else {
                 error.text = err
                 error.visibility = View.VISIBLE
                 refreshButton()

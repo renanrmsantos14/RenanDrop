@@ -1,6 +1,7 @@
 package dev.renandrop.app
 
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
@@ -8,16 +9,42 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 
 /** Destino do "Compartilhar": uma folha na parte de baixo para escolher os aparelhos e enviar. */
 class ShareActivity : Activity() {
     private lateinit var engine: Engine
     private lateinit var ui: Ui
     private lateinit var panel: SendPanel
-    private val listener: (Snapshot) -> Unit = { panel.render(it) }
+    private lateinit var sheet: LinearLayout
+    private val listener: (Snapshot) -> Unit = { s ->
+        panel.render(s)
+        tracking?.let { ids ->
+            val present = s.transfers.any { it.id in ids }
+            if (present) seen = true
+            // Sumiu da lista depois de aparecer (serviço parado ou reiniciado): não fica em "Preparando" para sempre.
+            if (seen && !present) lost = true
+            if (lost) {
+                renderDelivery(Delivery(Delivery.Phase.FAILED, "Envio interrompido", "Abra o RenanDrop para ver o andamento.", 0))
+            } else {
+                renderDelivery(deliveryOf(ids, s.transfers))
+            }
+        }
+    }
+    /** Envios feitos por esta folha; com eles, a folha vira o acompanhamento até "Entregue". */
+    private var tracking: List<String>? = null
+    private var closing = false
+    private var seen = false
+    private var lost = false
+    private lateinit var statusTitle: TextView
+    private lateinit var statusDetail: TextView
+    private lateinit var statusBar: ProgressBarView
+    private lateinit var statusHint: TextView
     private var ready = false
     private val notice: (String) -> Unit = { ui.toast(it) }
 
@@ -42,14 +69,11 @@ class ShareActivity : Activity() {
             setBackgroundColor(ui.p.scrim)
             setOnClickListener { finish() }
         }
-        panel = SendPanel(ui, engine, onSent = {
-            ui.toast("Na fila de envio")
-            finish()
-        }, onPairFirst = {
+        panel = SendPanel(ui, engine, onSent = { ids -> showDelivery(ids) }, onPairFirst = {
             startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, 0))
             finish()
         })
-        val sheet = ui.vbox().apply {
+        sheet = ui.vbox().apply {
             background = ui.sheetShape()
             isClickable = true
             setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(16))
@@ -75,12 +99,56 @@ class ShareActivity : Activity() {
         ready = true
     }
 
+    /** Troca a escolha de aparelhos pelo andamento do envio: conectando, enviando, tentando de novo (com o motivo), entregue. */
+    private fun showDelivery(ids: List<String>) {
+        tracking = ids
+        sheet.removeAllViews()
+        statusTitle = ui.text("", 18f, bold = true).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        statusDetail = ui.muted("", 13f)
+        statusBar = ProgressBarView(this, ui)
+        val notifies = getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+        statusHint = ui.muted(
+            if (notifies) "Pode fechar: o envio continua e você recebe uma notificação ao entregar." else "Pode fechar: o envio continua sozinho.",
+            12f,
+        )
+        sheet.addView(statusTitle)
+        sheet.addView(statusDetail, ui.lp(top = 4))
+        sheet.addView(statusBar, ui.lp(top = 12))
+        sheet.addView(statusHint, ui.lp(top = 12))
+        sheet.addView(ui.button("Fechar") { finish() }, ui.lp(top = 16))
+        renderDelivery(deliveryOf(ids, engine.snapshot.transfers))
+    }
+
+    private fun renderDelivery(d: Delivery) {
+        val delivered = d.phase == Delivery.Phase.DELIVERED
+        ui.setIfChanged(statusTitle, if (delivered) "✓ ${d.title}" else d.title)
+        ui.setIfChanged(statusDetail, d.detail)
+        ui.visible(statusDetail, d.detail.isNotEmpty())
+        statusBar.percent = d.percent
+        val tone = when (d.phase) {
+            Delivery.Phase.ACTIVE -> ui.p.accent
+            Delivery.Phase.DELIVERED -> ui.p.ok
+            Delivery.Phase.FAILED -> ui.p.bad
+        }
+        statusBar.color = tone
+        statusTitle.setTextColor(if (d.phase == Delivery.Phase.ACTIVE) ui.p.text else tone)
+        ui.visible(statusHint, d.phase == Delivery.Phase.ACTIVE)
+        sheet.contentDescription = listOf(d.title, d.detail).filter { it.isNotEmpty() }.joinToString(". ")
+        // Entregue: mostra a confirmação por um instante e fecha sozinha.
+        if (delivered && !closing) {
+            closing = true
+            sheet.postDelayed({ if (!isFinishing) finish() }, 1800)
+        }
+    }
+
     /** Segundo compartilhamento com a folha ainda aberta: troca a seleção em vez de enviar a anterior. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val s = stagedFrom(intent)
         if (s == null || s.isEmpty || !ready) return
+        // Folha já mostrando um envio: recomeça com a nova seleção (o envio anterior continua sozinho).
+        if (tracking != null) return recreate()
         NodeService.keepGrants(this, s.uris)
         panel.bind(s, null)
     }

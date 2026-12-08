@@ -338,6 +338,7 @@ class MainActivity : Activity(), RowActions {
             recreate()
             return
         }
+        for (d in deliveries.finished(s.transfers)) announce(d)
         snap = s
         showStatus(s)
         updateGrid(s)
@@ -478,7 +479,7 @@ class MainActivity : Activity(), RowActions {
     /** Com aparelho escolhido no cartão, envia direto; senão abre a folha "Enviar para…". */
     private fun deliver(s: Staged, target: String?) {
         if (target == null) return openSendSheet(s)
-        engine.send(s, listOf(target)) { err -> ui.toast(err ?: "Na fila de envio") }
+        engine.send(s, listOf(target)) { err, ids -> if (err != null) ui.toast(err) else sent(ids) }
     }
 
     private fun openSendSheet(s: Staged) {
@@ -513,10 +514,17 @@ class MainActivity : Activity(), RowActions {
         sheetLayer = null
     }
 
-    private fun sent() {
+    private fun sent(ids: List<String>) {
         closeSheet()
         scroll.smoothScrollTo(0, 0)
-        ui.toast("Na fila de envio")
+        deliveries.track(ids)
+        ui.toast("Enviando… avisamos quando for entregue")
+    }
+
+    /** Fim de um envio feito por esta tela: confirma a entrega (o receptor gravou tudo) ou diz por que falhou. */
+    private fun announce(d: Delivery) {
+        val msg = if (d.phase == Delivery.Phase.DELIVERED) "✓ ${d.title}" else listOf(d.title, d.detail).filter { it.isNotBlank() }.joinToString(": ")
+        ui.toast(msg)
     }
 
     // ───────────── Ações das linhas ─────────────
@@ -941,6 +949,8 @@ class MainActivity : Activity(), RowActions {
     private fun label(s: String): TextView = ui.text(s, 13f, ui.p.muted, true)
 
     companion object {
+        /** Fica fora da instância: a troca de tema recria a tela e não pode perder o aviso de "Entregue". */
+        private val deliveries = DeliveryWatch()
         const val EXTRA_TAB = "tab"
         const val EXTRA_SEND = "send"
         private const val REQ_FILES = 11
