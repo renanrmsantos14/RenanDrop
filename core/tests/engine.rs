@@ -20,10 +20,16 @@ struct Node {
 }
 
 /// Porta própria por nó: os testes rodam em paralelo e a faixa padrão tem só 5 portas.
+/// A faixa cai nas portas efêmeras do Linux; pula a que uma conexão de outro teste já ocupa.
 fn next_port() -> u16 {
     use std::sync::atomic::{AtomicU16, Ordering::Relaxed};
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    40_000 + (std::process::id() % 2_000) as u16 * 10 + NEXT.fetch_add(1, Relaxed)
+    loop {
+        let p = 40_000 + (std::process::id() % 2_000) as u16 * 10 + NEXT.fetch_add(1, Relaxed);
+        if TcpListener::bind(("0.0.0.0", p)).is_ok() {
+            return p;
+        }
+    }
 }
 
 fn node(name: &str) -> Node {
