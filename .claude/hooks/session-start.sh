@@ -1,8 +1,8 @@
 #!/bin/bash
-# SessionStart: prepara a VM das sessões cloud do Claude Code (Node, deps, Chromium, checagem).
+# SessionStart: prepara a VM das sessões cloud do Claude Code (pacotes de sistema, Rust, dependências).
 # Roda aqui, e não no setup script do ambiente, porque as variáveis do ambiente
 # só existem dentro da sessão (o RenanDrop não usa nenhuma). Localmente não faz nada.
-# Copie para <repo>/.claude/hooks/session-start.sh e registre em <repo>/.claude/settings.json.
+# Registrado em .claude/settings.json.
 set -uo pipefail
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
 

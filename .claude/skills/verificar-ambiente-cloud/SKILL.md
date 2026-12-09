@@ -15,6 +15,6 @@ Rode da raiz. Tudo em HOME e pasta descartáveis com sufixo do projeto (`/tmp/cl
 4. **Sem root**: sem sudo/apt o setup deve avisar `AVISO: … pacotes de sistema` e seguir (não é erro); o `core` compila sem eles, o `app` Tauri não.
 5. **Lista de pacotes**: a lista `PKGS` do `scripts/cloud-setup.sh` tem de ser igual à do passo "Dependências do Tauri" do `.github/workflows/ci.yml` e do `release.yml`.
 6. **CLAUDE.md**: seção "Ambiente cloud" sem linha `Roda na VM:` enquanto nenhuma sessão cloud tiver compilado o workspace; ao provar, acrescente a linha citando só o que rodou de verdade.
-7. **Segredos**: `git ls-files | rg -i 'key|pem|jks|env'` vazio (o repo é público); o log do setup não tem token.
+7. **Segredos**: `git ls-files | rg -i '\.(pem|jks|keystore|key|env)$|(^|/)\.env'` vazio (o repo é público); o log do setup não tem token.
 
 **Prova final** (só depois do merge, sessão cloud nova no ambiente "Padrão", `baseBranch: "origin/main"`): o contexto da sessão traz `[cloud-setup] Pronto.` do hook e `/tmp/cloud-setup.log` termina nela, `cargo --version` ≥ 1.78 no shell da sessão, `dpkg -s libwebkit2gtk-4.1-dev` ok. Depois: `cargo check -p renandrop-core` e `cargo check -p renandrop`; se passarem, escreva a linha `Roda na VM:` no CLAUDE.md. Nunca rode release, `gh secret` nem use chave de assinatura na nuvem.
