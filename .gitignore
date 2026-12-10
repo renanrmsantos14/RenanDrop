@@ -39,7 +39,10 @@ Thumbs.db
 # Dados de teste e perfis locais
 .testdata/
 .profiles/
-.claude/settings.local.json
+.claude/*
+!.claude/skills/
+!.claude/hooks/
+!.claude/settings.json
 
 # gerado pelo tauri-build
 app/gen/
