@@ -31,7 +31,7 @@ if [ -n "${RENANDROP_WIN_EXE:-}" ]; then cp "$RENANDROP_WIN_EXE" "$saida/renandr
 elif [ "${1:-}" = "--publicar" ]; then echo "sem RENANDROP_WIN_EXE: os apps do Windows mostrariam erro de atualização com este release (use o workflow release.yml)"; exit 1; fi
 # O app instalado pelo Setup.exe baixa o .nupkg: sem ele, mostraria erro de atualização.
 if [ -n "${RENANDROP_WIN_PACOTE:-}" ]; then
-  cp "$RENANDROP_WIN_PACOTE/RenanDrop-$versao-full.nupkg" "$RENANDROP_WIN_PACOTE/RenanDrop-win-Setup.exe" "$RENANDROP_WIN_PACOTE/releases.win.json" "$saida/"
+  cp "$RENANDROP_WIN_PACOTE/RenanDrop-$versao-full.nupkg" "$RENANDROP_WIN_PACOTE/RenanDrop-win-Setup.exe" "$saida/"
 elif [ "${1:-}" = "--publicar" ]; then echo "sem RENANDROP_WIN_PACOTE: os apps instalados no Windows mostrariam erro de atualização (use o workflow release.yml)"; exit 1; fi
 [ -n "${RENANDROP_APK:-}" ] && cp "$RENANDROP_APK" "$saida/RenanDrop.apk"
 
@@ -43,7 +43,7 @@ for f in "$saida"/renandrop-* "$saida"/*.nupkg; do
   arquivos+=("$f" "$f.sig")
 done
 [ -f "$saida/RenanDrop.apk" ] && arquivos+=("$saida/RenanDrop.apk")
-for f in "$saida/RenanDrop-win-Setup.exe" "$saida/releases.win.json"; do [ -f "$f" ] && arquivos+=("$f"); done
+[ -f "$saida/RenanDrop-win-Setup.exe" ] && arquivos+=("$saida/RenanDrop-win-Setup.exe")
 sums=()
 for f in "${arquivos[@]}"; do [[ "$f" == *.sig ]] || sums+=("$(basename "$f")"); done
 (cd "$saida" && sha256sum "${sums[@]}" > SHA256SUMS)

@@ -590,6 +590,8 @@ function noticeBox(kind, text, ...btns) {
 function renderUpdateNotice() {
   const out = [];
   const u = upd();
+  // A verificação a cada 6 h não some com o aviso nem empurra a grade.
+  if (u.state === "checking") return;
   if (u.state === "available") out.push(noticeBox("info", `Versão ${u.version} disponível.`, h("button", { class: "btn small primary", text: "Atualizar", title: "Baixa, confere a assinatura e reinicia o RenanDrop", onclick: installNow })));
   else if (u.state === "installing") out.push(noticeBox("info", "Baixando a atualização… o RenanDrop reinicia sozinho."));
   else if (u.state === "error" && installAsked) out.push(noticeBox("bad", u.message, h("button", { class: "btn small", text: "Tentar de novo", onclick: retryUpdate })));
@@ -944,6 +946,7 @@ const installing = () => upd().state === "installing";
 /** Ponto na engrenagem quando há versão nova esperando. */
 function markUpdate() {
   $("btn-settings").classList.toggle("has-update", upd().state === "available");
+  if (!["installing", "error"].includes(upd().state)) installAsked = false;
   renderNotices();
 }
 async function checkNow() {
@@ -974,7 +977,9 @@ function installNow() {
 }
 async function retryUpdate() {
   await checkNow();
-  if (upd().state === "available") installNow();
+  if (upd().state === "available") return installNow();
+  installAsked = true;
+  markUpdate();
 }
 function updateBlock() {
   const u = upd();

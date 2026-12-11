@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Empacota o renandrop.exe já compilado com o Velopack (Windows, Git Bash). Não assina nem publica.
 #   scripts/pack-windows.sh <renandrop.exe> <versão X.Y.Z> <pasta de saída>
-# Sai: RenanDrop-win-Setup.exe, RenanDrop-X.Y.Z-full.nupkg e releases.win.json.
+# Sai: RenanDrop-win-Setup.exe e RenanDrop-X.Y.Z-full.nupkg (o releases.win.json o app não usa).
 # A versão do vpk é a mesma do crate velopack em app/Cargo.toml.
 set -euo pipefail
 exe="$1"; versao="$2"; saida="$3"
@@ -17,6 +17,6 @@ w() { cygpath -w "$1"; }
 "$vpk" pack --packId RenanDrop --packVersion "$versao" --packTitle RenanDrop --packAuthors "Renan Mendonça" \
   --packDir "$(w "$publicar")" --mainExe renandrop.exe --icon "$(w "$raiz/app/icons/icon.ico")" \
   --shortcuts StartMenuRoot --channel win --delta None --noPortable --outputDir "$(w "$saida")"
-for f in RenanDrop-win-Setup.exe "RenanDrop-$versao-full.nupkg" releases.win.json; do
+for f in RenanDrop-win-Setup.exe "RenanDrop-$versao-full.nupkg"; do
   [ -f "$saida/$f" ] || { echo "faltou $f"; ls -l "$saida"; exit 1; }
 done

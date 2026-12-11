@@ -6,7 +6,6 @@ on:
   push:
     branches: ["**"]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
@@ -172,26 +171,3 @@ jobs:
           path: |
             e2e-out/*.log
           if-no-files-found: warn
-
-  # Setup.exe de verdade (otimizado) para testar num PC antes do release: só com o rótulo
-  # "instalador" no PR. Não assina nem publica.
-  instalador-teste:
-    name: Setup.exe para teste
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'instalador')
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Compilar e empacotar
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build --release --locked -p renandrop
-          scripts/pack-windows.sh target/release/renandrop.exe "$(python -c "import json; print(json.load(open('app/version.json'))['version'])")" dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: instalador
-          path: dist/
-          if-no-files-found: error

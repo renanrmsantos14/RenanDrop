@@ -64,6 +64,7 @@ struct Args {
     discovery_off: bool,
     hidden: bool,
     relaunch: bool,
+    updated_to: Option<String>,
     no_integration: bool,
     no_edge: bool,
     send: Vec<String>,
@@ -82,6 +83,10 @@ fn parse_args() -> Args {
             "--no-discovery" => a.discovery_off = true,
             "--hidden" => a.hidden = true,
             "--relaunch" => a.relaunch = true,
+            // O Velopack reabre a versão antiga se não conseguir aplicar: sem isto, o visto mentiria.
+            v if v.starts_with(updater::UPDATED_TO) => {
+                a.updated_to = v.strip_prefix(updater::UPDATED_TO).map(Into::into)
+            }
             "--no-integration" => a.no_integration = true,
             "--no-edge" => a.no_edge = true,
             // Tudo depois de --send são caminhos (o Nemo entrega vários de uma vez).
@@ -393,14 +398,15 @@ fn install_update(app: AppHandle) -> Res<()> {
     };
     set_update_state(&app, updater::State::Installing, Some(found.clone()));
     splash::installing(&app, &cfg.current, &found.version);
-    let hidden = app.get_webview_window("main").is_none();
+    let hidden = || app.get_webview_window("main").is_none();
     let root = installer::root(&st.exe);
     let installed = updater::download_verified(&cfg, &found).and_then(|bin| {
         splash::status(&app, "Instalando…");
         match &root {
             Some(root) => {
                 installer::stage(root, &found.asset, &bin)?;
-                let args = updater::relaunch_args(&st.argv, hidden);
+                let mut args = updater::relaunch_args(&st.argv, hidden());
+                args.push(format!("{}{}", updater::UPDATED_TO, found.version));
                 installer::apply_on_exit(&found.asset, &args)
             }
             None => updater::replace_exe(&st.exe, &bin),
@@ -420,7 +426,7 @@ fn install_update(app: AppHandle) -> Res<()> {
         quit_app(&app);
         return Ok(());
     }
-    if let Err(e) = updater::relaunch(&st.exe, &st.argv, hidden) {
+    if let Err(e) = updater::relaunch(&st.exe, &st.argv, hidden()) {
         splash::close(&app);
         return Err(update_failed(
             &app,
@@ -763,7 +769,11 @@ fn main() {
     let start_paths = args.send;
     let edge_on = !args.no_edge;
     let hidden = args.hidden && start_paths.is_empty();
-    let relaunched = args.relaunch;
+    let updated = args.relaunch
+        && args
+            .updated_to
+            .as_ref()
+            .is_none_or(|v| *v == current_version());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -851,7 +861,7 @@ fn main() {
                     }
                 });
             }
-            if relaunched {
+            if updated {
                 // Veio de uma atualização: o popup do processo anterior termina aqui, com o visto.
                 splash::done(&h, &current_version());
             }

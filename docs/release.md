@@ -31,8 +31,8 @@ Em builds de desenvolvimento (`debug_assertions`) dá para trocar a origem e a c
 `RenanDrop-win-Setup.exe` instala em `%LOCALAPPDATA%\RenanDrop` sem pedir administrador, cria o atalho no menu Iniciar e a entrada em Programas instalados. Código em `app/src/installer.rs`; pacote em `scripts/pack-windows.sh` (o `vpk` e o crate `velopack` ficam na mesma versão).
 
 - **Por cima do portátil**: a instalação encerra o RenanDrop que segura a porta de controle (o portátil) e passa a entrada `Run` e o menu de contexto para a cópia instalada. Um portátil aberto depois não os toma de volta. O `.exe` baixado pode ser apagado.
-- **Desinstalar** tira o programa, o atalho, a entrada `Run` e o menu de contexto. As configurações e o histórico (`%APPDATA%\RenanDrop`) ficam.
-- **Atualização**: o Velopack só aplica. Consultar, baixar e conferir a assinatura ed25519 continua com o app, porque o feed do Velopack (`releases.win.json`) traz só o resumo do arquivo. Por isso não há pacote de diferença nem aplicação automática ao abrir.
+- **Desinstalar** tira o programa, o atalho, a entrada `Run` e o menu de contexto. As configurações e o histórico (`%APPDATA%\RenanDrop`) ficam, assim como o cache da janela (WebView2) em `%LOCALAPPDATA%\com.renanrmsantos14.renandrop`.
+- **Atualização**: o Velopack só aplica. Consultar, baixar e conferir a assinatura ed25519 continua com o app, porque o feed do Velopack (`releases.win.json`) traz só o resumo do arquivo; ele nem vai para o release. Por isso não há pacote de diferença nem aplicação automática ao abrir.
 - **Testar antes do release**: rótulo `instalador` no PR gera o `Setup.exe` como artefato do CI.
 
 O `renandrop-windows-x86_64.exe` segue no release para os portáteis ainda em uso continuarem atualizando.
@@ -59,7 +59,7 @@ O nome do arquivo precisa ser o nome do asset (`renandrop-linux-x86_64`, `renand
 
 A versão do app é a de `app/version.json`. Quem sobe é o `release.yml`, no merge: não suba à mão no PR (`scripts/build.sh --sem-bump` para compilar localmente sem mexer nela).
 
-**A. Pelo workflow** (automático: todo merge na `main` que mexe em `app/`, `core/`, `android/` ou nos `Cargo.*` sobe o PATCH, grava o commit `chore(release): versão X [skip ci]` na `main` e publica; o Android só sobe se `android/` mudou desde a última tag. Docs e CI não disparam. Para forçar uma versão: Actions > Release > Run workflow, na `main`). Compila Linux (ubuntu-22.04) e Windows, assina com o segredo, confere com a chave embutida e cria o release com `renandrop-linux-x86_64`, `.sig`, `renandrop-windows-x86_64.exe`, `.sig`, `RenanDrop-win-Setup.exe`, `RenanDrop-X.Y.Z-full.nupkg`, `.sig`, `releases.win.json`, `RenanDrop.apk` (se houver keystore) e `SHA256SUMS`.
+**A. Pelo workflow** (automático: todo merge na `main` que mexe em `app/`, `core/`, `android/` ou nos `Cargo.*` sobe o PATCH, grava o commit `chore(release): versão X [skip ci]` na `main` e publica; o Android só sobe se `android/` mudou desde a última tag. Docs e CI não disparam. Para forçar uma versão: Actions > Release > Run workflow, na `main`). Compila Linux (ubuntu-22.04) e Windows, assina com o segredo, confere com a chave embutida e cria o release com `renandrop-linux-x86_64`, `.sig`, `renandrop-windows-x86_64.exe`, `.sig`, `RenanDrop-win-Setup.exe`, `RenanDrop-X.Y.Z-full.nupkg`, `.sig`, `RenanDrop.apk` (se houver keystore) e `SHA256SUMS`.
 
 **B. À mão** (assina e confere só o Linux; para `--publicar` é obrigatório informar `RENANDROP_WIN_EXE` e `RENANDROP_WIN_PACOTE`, senão os apps do Windows mostram erro de atualização; o APK é opcional):
 

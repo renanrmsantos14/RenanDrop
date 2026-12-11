@@ -114,7 +114,6 @@ jobs:
             dist/renandrop-windows-x86_64.exe
             dist/RenanDrop-win-Setup.exe
             dist/RenanDrop-*-full.nupkg
-            dist/releases.win.json
           if-no-files-found: error
 
   android:
@@ -226,7 +225,7 @@ jobs:
           binarios=("${assinados[@]}" RenanDrop-win-Setup.exe)
           [ -f RenanDrop.apk ] && binarios+=(RenanDrop.apk)
           sha256sum "${binarios[@]}" > SHA256SUMS
-          arquivos=("${binarios[@]}" "${assinados[@]/%/.sig}" releases.win.json SHA256SUMS)
+          arquivos=("${binarios[@]}" "${assinados[@]/%/.sig}" SHA256SUMS)
           [ -f RenanDrop.apk ] && arquivos+=(RenanDrop.apk.version)
           gh release create "v$VERSAO" "${arquivos[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$SHA" \

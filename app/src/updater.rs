@@ -1,7 +1,7 @@
 //! Atualização do app: lê `releases/latest` do GitHub, baixa o binário da plataforma e a `.sig`,
 //! confere a assinatura ed25519 com a chave embutida e só então troca o executável.
 //!
-//! Rede pelo `curl` do sistema (Linux e Windows 10+ têm): o app não carrega biblioteca TLS.
+//! Rede pelo `curl` do sistema (Linux e Windows 10+ têm): o app não abre conexão TLS própria.
 //! Sem curl ou sem internet a verificação só falha com uma mensagem; nada mais acontece.
 //! Assinatura inválida ou ausente, ou versão que não é maior: descarta e nunca instala.
 
@@ -222,6 +222,9 @@ pub fn cleanup_old(exe: &Path, tries: u32) {
     }
 }
 
+/// Versão que a atualização pelo Velopack deveria abrir.
+pub const UPDATED_TO: &str = "--updated-to=";
+
 /// Argumentos para reabrir o app igual (menos `--send`, `--hidden` e `--relaunch`).
 /// `--relaunch` faz o novo processo esperar este sair antes de assumir a instância única.
 pub fn relaunch_args(original: &[String], hidden: bool) -> Vec<String> {
@@ -230,6 +233,7 @@ pub fn relaunch_args(original: &[String], hidden: bool) -> Vec<String> {
         match a.as_str() {
             "--send" => break,
             "--hidden" | "--relaunch" => {}
+            a if a.starts_with(UPDATED_TO) => {}
             a => args.push(a.into()),
         }
     }
@@ -256,6 +260,12 @@ pub fn relaunch(exe: &Path, original: &[String], hidden: bool) -> std::io::Resul
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn versao_esperada_nao_se_acumula_ao_reabrir() {
+        let antes = ["--port", "1", "--updated-to=0.0.1", "--hidden"].map(String::from);
+        assert_eq!(relaunch_args(&antes, false), ["--port", "1", "--relaunch"]);
+    }
 
     const ASSET: &str = "renandrop-linux-x86_64";
 
