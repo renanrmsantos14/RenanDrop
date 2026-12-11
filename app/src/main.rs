@@ -855,8 +855,11 @@ fn main() {
                         None
                     }
                     Some(c) => Some(clip::control(&c).to_string()),
+                    // Responde antes de abrir a janela: a primeira leva segundos no Windows, e quem
+                    // espera desiste e segue como um segundo RenanDrop aberto.
                     None => {
-                        stage(&h, m.paths);
+                        let h = h.clone();
+                        std::thread::spawn(move || stage(&h, m.paths));
                         None
                     }
                 });
