@@ -1,8 +1,8 @@
 # Unificar RenanClip no RenanDrop
 
 - Nível: 3 (migra o histórico real do RenanClip e muda quem recebe a área de transferência)
-- Etapa: 1 de 7 Alinhar
-- Próximo passo: responder o card de alinhamento · com você
+- Etapa: 2 de 7 Protótipo
+- Próximo passo: mostrar variações da janela unificada · sozinho
 - Branch e PR: feat/unificar-renanclip · ainda não
 - Protótipo: a definir
 - Go: pendente
@@ -13,6 +13,9 @@
 | Data | Decisão | Por quê | Quem decidiu |
 |---|---|---|---|
 | 11/12/2026 | Unir RenanClip e RenanDrop num app só, sem mudar as funções; RenanMeet e RenanTalk ficam fora | Mesmo pareamento, bandeja, serviço e atualizador em dobro | Renan |
+| 11/12/2026 | Nome do app: RenanDrop | Mantém nome, ícone e autoupdate | Renan |
+| 11/12/2026 | Área de transferência ligada em todos os aparelhos já pareados no RenanDrop, com chave por aparelho para desligar | Funcionar sem configurar; risco (tudo que se copia vai a todos) apresentado e aceito | Renan |
+| 11/12/2026 | Provado o app novo, o RenanClip antigo é encerrado e sai do início automático no PC; histórico e repositório ficam | Caminho de volta | Renan |
 
 ## Levantamento
 - Base proposta: RenanDrop (auto-release pronto). Atualizar por cima preserva o pareamento dele.
