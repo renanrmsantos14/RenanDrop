@@ -248,7 +248,7 @@ impl Store {
         } else {
             tx.execute(
                 "INSERT INTO items(id,kind,name,mime,size,text,ts,origin,copiado_aqui) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
-                 ON CONFLICT(id) DO UPDATE SET kind=?2,name=?3,mime=?4,size=?5,text=?6,ts=max(?7,deleted_at+1),
+                 ON CONFLICT(id) DO UPDATE SET kind=?2,name=?3,mime=?4,size=?5,text=?6,ts=max(?7,CASE WHEN deleted_at<9223372036854775807 THEN deleted_at+1 ELSE deleted_at END),
                  origin=?8,copiado_aqui=?9,deleted=0,deleted_at=0",
                 params![id, n.kind, n.name, n.mime, size, n.text, now, n.origin, marca],
             )?;
@@ -453,8 +453,19 @@ impl Store {
     /// junto. Depois aplica o teto de tamanho (`max_bytes`, 0 = sem teto) apagando os
     /// mais antigos não fixados.
     pub fn purge(&self, now: i64, days: i64, max_bytes: i64) -> Result<usize> {
-        let cutoff = now - days.max(1) * DAY_MS;
+        self.purge_ids(now, days, max_bytes).map(|(n, _)| n)
+    }
+
+    /// Como `purge`, mas devolve também os ids dos itens (não apagados antes) que saíram.
+    pub fn purge_ids(&self, now: i64, days: i64, max_bytes: i64) -> Result<(usize, Vec<String>)> {
+        let cutoff = now.saturating_sub(days.max(1).saturating_mul(DAY_MS));
         let c = self.c();
+        let mut gone: Vec<String> = {
+            let mut st = c.prepare("SELECT id FROM items WHERE pinned=0 AND deleted=0 AND ts<?")?;
+            let rows = st.query_map([cutoff], |r| r.get(0))?;
+            let v: Vec<String> = rows.collect::<std::result::Result<_, _>>()?;
+            v
+        };
         let mut n = c.execute(
             "DELETE FROM items WHERE pinned=0 AND deleted=0 AND ts<?",
             [cutoff],
@@ -486,10 +497,11 @@ impl Store {
                 let Some(v) = victim else { break };
                 c.execute("DELETE FROM blobs WHERE id=?", [&v])?;
                 c.execute("DELETE FROM items WHERE id=?", [&v])?;
+                gone.push(v);
                 n += 1;
             }
         }
-        Ok(n)
+        Ok((n, gone))
     }
 
     /// Inventário para um aparelho: (id, `copiado_aqui`) do que foi copiado aqui a partir de `desde`.
@@ -566,6 +578,19 @@ mod tests {
         assert_eq!(s.history("conciliacao", None, 10).unwrap().len(), 1);
         assert_eq!(s.history("", None, 10).unwrap().len(), 2);
         assert_eq!(s.history("zzz", None, 10).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn datas_extremas_nao_estouram() {
+        let s = Store::open_memory().unwrap();
+        put(&s, "a", 10);
+        let (id, n) = text("a");
+        s.delete(&id, i64::MAX).unwrap();
+        // volta a copiar aqui sobre uma lápide com data no limite: nada de overflow nem de real
+        s.copy_here(&id, &n, 1, 5, 5, None).unwrap();
+        assert_eq!(s.count(), 1);
+        assert!(s.purge(i64::MAX, i64::MAX, 0).is_ok());
+        assert!(s.purge(i64::MIN, i64::MAX, 0).is_ok());
     }
 
     #[test]

@@ -10,7 +10,7 @@ impl OwnChange {
     }
 }
 
-pub fn watch(_handler: impl Fn(Kind, Option<String>, bool) + Send + 'static) {}
+pub fn watch(_handler: impl Fn(Kind, Option<String>, bool, &dyn Fn() -> bool) + Send + 'static) {}
 pub fn paste() {}
 pub fn foreground() -> usize {
     0

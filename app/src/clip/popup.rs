@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -21,7 +21,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 // ---------------------------------------------------------------- lado do app principal
 
 struct Live {
-    stdin: Arc<Mutex<ChildStdin>>,
+    /// Fila da thread que escreve no pipe do filho: ninguém mais bloqueia nele.
+    tx: Sender<Value>,
     /// Janela com foco antes de abrir (Windows), para devolver o foco ao colar.
     prev: usize,
     /// `Some(colar)` depois que a pessoa escolheu um item.
@@ -30,13 +31,25 @@ struct Live {
 
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 
-fn send(stdin: &Arc<Mutex<ChildStdin>>, v: Value) {
-    let mut g = lock(stdin);
-    let _ = writeln!(g, "{v}").and_then(|_| g.flush());
+fn send(tx: &Sender<Value>, v: Value) {
+    let _ = tx.send(v);
+}
+
+/// Única dona do pipe: o filho travado ou lento só trava esta thread, não o atalho nem os eventos.
+fn spawn_writer(mut stdin: ChildStdin, rx: Receiver<Value>) {
+    let _ = std::thread::Builder::new()
+        .name("clip-popup-w".into())
+        .spawn(move || {
+            for v in rx {
+                if writeln!(stdin, "{v}").and_then(|_| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
 }
 
 fn send_live(v: Value) {
-    let s = lock(&LIVE).as_ref().map(|l| l.stdin.clone());
+    let s = lock(&LIVE).as_ref().map(|l| l.tx.clone());
     if let Some(s) = s {
         send(&s, v);
     }
@@ -46,7 +59,7 @@ fn send_live(v: Value) {
 pub fn toggle(_app: &AppHandle) {
     let mut g = lock(&LIVE);
     if let Some(l) = &*g {
-        send(&l.stdin, json!({"ev":"close"}));
+        send(&l.tx, json!({"ev":"close"}));
         return;
     }
     let Some(r) = rt() else { return };
@@ -80,9 +93,10 @@ pub fn toggle(_app: &AppHandle) {
         return;
     };
     log::info!("clip: lista rápida aberta (pid {})", child.id());
-    let stdin = Arc::new(Mutex::new(stdin));
+    let (tx, wrx) = channel();
+    spawn_writer(stdin, wrx);
     *g = Some(Live {
-        stdin: stdin.clone(),
+        tx: tx.clone(),
         prev,
         chosen: None,
     });
@@ -106,7 +120,7 @@ pub fn toggle(_app: &AppHandle) {
                     Ok(v) => json!({"id": id, "ok": v}),
                     Err(e) => json!({"id": id, "err": e}),
                 };
-                send(&stdin, reply);
+                send(&tx, reply);
             }
             let _ = child.wait();
             let live = lock(&LIVE).take();
@@ -144,11 +158,13 @@ fn handle(req: &Value) -> Result<Value, String> {
     let id = a["id"].as_str().unwrap_or("");
     match cmd {
         "history" => {
-            let items = clip.history(
-                a["query"].as_str().unwrap_or(""),
-                a["kind"].as_str().filter(|k| !k.is_empty()),
-                60,
-            );
+            let items = clip
+                .history(
+                    a["query"].as_str().unwrap_or(""),
+                    a["kind"].as_str().filter(|k| !k.is_empty()),
+                    60,
+                )
+                .map_err(|e| e.to_string())?;
             serde_json::to_value(items).map_err(|e| e.to_string())
         }
         "thumb" => Ok(super::thumb(id).map(Value::String).unwrap_or(Value::Null)),
@@ -164,10 +180,11 @@ fn handle(req: &Value) -> Result<Value, String> {
             .pin(id, a["pinned"].as_bool().unwrap_or(true))
             .map(|_| Value::Null)
             .map_err(|e| e.to_string()),
-        "delete" => clip
-            .delete(id)
-            .map(|_| Value::Null)
-            .map_err(|e| e.to_string()),
+        "delete" => {
+            clip.delete(id).map_err(|e| e.to_string())?;
+            super::forget_cached(id);
+            Ok(Value::Null)
+        }
         _ => Err("comando desconhecido".into()),
     }
 }

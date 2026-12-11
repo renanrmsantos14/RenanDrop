@@ -21,7 +21,10 @@ mod so;
 #[path = "legacy_other.rs"]
 mod so;
 
+/// Olhada com o RenanClip aberto (para perceber que fechou) e, mais espaçada, com ele fechado:
+/// cada olhada com a trava presente abre uma sessão do Gerenciador de Reinicialização.
 const VIGIA: Duration = Duration::from_secs(5);
+const VIGIA_LIVRE: Duration = Duration::from_secs(30);
 const ESPERA_FECHAR: Duration = Duration::from_secs(10);
 const ESPERA_ABRIR: Duration = Duration::from_secs(8);
 
@@ -83,7 +86,16 @@ pub fn start() {
     let _ = std::thread::Builder::new()
         .name("clip-legado".into())
         .spawn(|| loop {
-            std::thread::sleep(VIGIA);
+            // Depois de trazer o histórico não há mais o que vigiar.
+            let Some(espera) = estado(|e| match (e.importado, e.preso) {
+                (true, _) => None,
+                (false, true) => Some(VIGIA),
+                (false, false) => Some(VIGIA_LIVRE),
+            }) else {
+                log::info!("clip: histórico do RenanClip já trazido; parei de vigiá-lo");
+                break;
+            };
+            std::thread::sleep(espera);
             olhar();
         });
 }
@@ -234,7 +246,15 @@ fn executar() -> Result<(Imported, Option<String>), String> {
     let db = banco().ok_or("não achei o histórico do RenanClip")?;
     aplicar();
     fase(Some("encerrando"));
-    let exe = encerrar()?;
+    let mut exe = None;
+    if let Err(e) = encerrar(&mut exe) {
+        // Pode ter fechado o antigo antes de falhar: sem ninguém no ar, ele volta.
+        let mut m = format!("Nada foi alterado: {}.", e.trim_end_matches('.'));
+        if let Some(exe) = exe.as_ref().filter(|_| donos().is_ok_and(|d| d.is_empty())) {
+            m.push_str(&reabrir_texto(exe));
+        }
+        return Err(m);
+    }
     fase(Some("copiando"));
     let trazido = clip.import_legacy(&db, &|f| {
         // A cópia só vale se ninguém abriu o RenanClip enquanto ela era feita.
@@ -259,15 +279,19 @@ fn executar() -> Result<(Imported, Option<String>), String> {
         Err(e) => {
             let mut m = format!("Nada foi alterado: {e:#}.");
             if let Some(exe) = exe {
-                m.push_str(match reabrir(&exe) {
-                    Ok(()) => " O RenanClip foi reaberto.",
-                    Err(e) => {
-                        log::warn!("clip: não reabri o RenanClip: {e}");
-                        " Não consegui reabrir o RenanClip; abra-o você mesmo."
-                    }
-                });
+                m.push_str(&reabrir_texto(&exe));
             }
             Err(m)
+        }
+    }
+}
+
+fn reabrir_texto(exe: &Path) -> String {
+    match reabrir(exe) {
+        Ok(()) => " O RenanClip foi reaberto.".into(),
+        Err(e) => {
+            log::warn!("clip: não reabri o RenanClip: {e}");
+            " Não consegui reabrir o RenanClip; abra-o você mesmo.".into()
         }
     }
 }
@@ -279,12 +303,13 @@ fn e_do_renanclip(exe: &Path) -> bool {
         .is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("renanclip"))
 }
 
-/// Encerra quem segura a trava, se for o RenanClip. Devolve o executável, para reabrir se algo
-/// falhar; `None` se já estava fechado. Outro programa com a trava: recusa.
-fn encerrar() -> Result<Option<PathBuf>, String> {
+/// Encerra quem segura a trava, se for o RenanClip. `exe` recebe o executável assim que se decide
+/// encerrá-lo (também quando falha depois), para reabrir se algo der errado; fica `None` se já
+/// estava fechado. Outro programa com a trava: recusa.
+fn encerrar(exe_out: &mut Option<PathBuf>) -> Result<(), String> {
     let lista = donos()?;
     if lista.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
     for dono in lista {
         // O processo é preso por identificador do sistema antes da conferência: o PID não pode
@@ -299,6 +324,7 @@ fn encerrar() -> Result<Option<PathBuf>, String> {
             continue;
         }
         log::info!("clip: encerrando o RenanClip (pid {})", dono.pid);
+        *exe_out = Some(exe);
         alvo.encerrar(false)?;
         let inicio = Instant::now();
         let mut forcado = false;
@@ -306,7 +332,7 @@ fn encerrar() -> Result<Option<PathBuf>, String> {
             std::thread::sleep(Duration::from_millis(200));
             let agora = donos()?;
             if agora.is_empty() {
-                return Ok(Some(exe));
+                return Ok(());
             }
             if !agora.contains(&dono) {
                 return Err("o RenanClip foi aberto de novo enquanto era encerrado".into());

@@ -10,6 +10,32 @@ let items = [];
 let sel = 0;
 let timer = null;
 const thumbs = new Map();
+// Ids cujo thumb já foi pedido (inclui resposta nula): cada miniatura é pedida uma vez só.
+const asked = new Set();
+const waiting = [];
+let inFlight = 0;
+let failed = false;
+const MAX_FLIGHT = 1; // o app responde em fila: com 1 pendente, Enter espera no máximo uma miniatura
+
+function pumpThumbs() {
+  while (inFlight < MAX_FLIGHT && waiting.length) {
+    const id = waiting.shift();
+    inFlight++;
+    rpc("thumb", { id }).then((u) => {
+      if (!u) return;
+      thumbs.set(id, u);
+      // troca só o ícone daquela linha; a lista não é redesenhada
+      const li = $("list").querySelector(`[data-id="${CSS.escape(id)}"] .qp-ico`);
+      if (li) { li.textContent = ""; const img = document.createElement("img"); img.src = u; img.alt = ""; li.append(img); }
+    }).catch(() => {}).finally(() => { inFlight--; pumpThumbs(); });
+  }
+}
+function wantThumb(id) {
+  if (asked.has(id)) return;
+  asked.add(id);
+  waiting.push(id);
+  pumpThumbs();
+}
 
 function label(it) {
   if (it.kind === "image") return "Imagem" + (it.ocr ? ": " + it.ocr.slice(0, 80) : "");
@@ -27,9 +53,11 @@ function render() {
   const ul = $("list");
   ul.textContent = "";
   $("empty").hidden = items.length > 0;
+  $("empty").textContent = failed ? "Não deu para ler o histórico." : "Nada por aqui ainda.";
   items.forEach((it, i) => {
     const li = document.createElement("li");
     li.className = "qp-item";
+    li.dataset.id = it.id;
     li.setAttribute("role", "option");
     li.setAttribute("aria-selected", String(i === sel));
     const ico = document.createElement("div");
@@ -43,9 +71,7 @@ function render() {
         ico.append(img);
       } else {
         ico.textContent = "IMG";
-        rpc("thumb", { id: it.id }).then((u) => {
-          if (u) { thumbs.set(it.id, u); render(); }
-        }).catch(() => {});
+        wantThumb(it.id);
       }
     } else ico.textContent = it.kind === "file" ? "ARQ" : "Aa";
     const txt = document.createElement("div");
@@ -71,7 +97,8 @@ function render() {
 async function load(keep) {
   try {
     items = await rpc("history", { query: $("q").value.trim() });
-  } catch (_) { items = []; }
+    failed = false;
+  } catch (_) { items = []; failed = true; }
   if (!keep || sel >= items.length) sel = 0;
   render();
 }

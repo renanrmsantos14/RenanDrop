@@ -67,6 +67,7 @@ impl Pc {
         let mut v: Vec<_> = self
             .clip
             .history("", None, 500)
+            .unwrap()
             .into_iter()
             .map(|i| i.id)
             .collect();
@@ -76,6 +77,7 @@ impl Pc {
     fn fixado(&self, id: &str) -> bool {
         self.clip
             .history("", None, 500)
+            .unwrap()
             .iter()
             .any(|i| i.id == id && i.pinned)
     }
@@ -176,7 +178,7 @@ fn traz_tudo_e_nao_toca_no_original() {
         (3, 3, 0, 1, 1, true)
     );
     assert_eq!(p.ids(), ["i1", "t1", "t2"]);
-    let h = p.clip.history("", None, 10);
+    let h = p.clip.history("", None, 10).unwrap();
     let t1 = h.iter().find(|i| i.id == "t1").unwrap();
     assert_eq!(
         (t1.text.as_deref(), t1.ts, t1.origin.as_str()),

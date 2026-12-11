@@ -22,6 +22,11 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+thread_local! {
+    /// Escolha "ligar a área de transferência" do último pareamento decidido nesta thread.
+    static PAIR_CLIP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
 pub const DEFAULT_PORT: u16 = 47821;
 
 #[derive(Clone, Debug, Serialize)]
@@ -209,7 +214,7 @@ struct Inner {
     jobs: Mutex<Vec<Arc<Job>>>,
     recv_reg: Mutex<HashMap<String, Arc<RecvTransfer>>>,
     offers: Mutex<HashMap<String, Sender<bool>>>,
-    pairs: Mutex<HashMap<String, Sender<bool>>>,
+    pairs: Mutex<HashMap<String, Sender<(bool, bool)>>>,
     pair_busy: AtomicBool,
     queues: Mutex<HashMap<String, PeerQueue>>,
     conns: AtomicUsize,
@@ -750,14 +755,19 @@ impl Engine {
             code: pp.code,
             outgoing: pp.outgoing,
         });
-        let r = rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false);
+        let (r, clip) = rx
+            .recv_timeout(Duration::from_secs(120))
+            .unwrap_or((false, true));
         self.inner.pairs.lock().unwrap().remove(&req_id);
+        // `finish_pair` roda na mesma thread logo depois do aperto de mão: a escolha vai junto.
+        PAIR_CLIP.with(|c| c.set(clip));
         r
     }
 
-    pub fn confirm_pair(&self, req_id: &str, ok: bool) {
+    /// Responde ao código do pareamento. `clip`: ligar a área de transferência com este aparelho.
+    pub fn confirm_pair(&self, req_id: &str, ok: bool, clip: bool) {
         if let Some(tx) = self.inner.pairs.lock().unwrap().get(req_id) {
-            let _ = tx.send(ok);
+            let _ = tx.send((ok, clip));
         }
     }
 
@@ -801,11 +811,12 @@ impl Engine {
         match res {
             Ok(Some(p)) => {
                 let id = hex::encode(p.id);
+                let want_clip = PAIR_CLIP.with(|c| c.replace(true));
                 let clip = self.clip();
                 // Par refeito de um aparelho que estava desligado: continua desligado.
-                let keep_off = clip.as_ref().is_some_and(|c| {
-                    self.inner.store.peer(&id).is_some() && !c.device_on(&id)
-                });
+                let keep_off = clip
+                    .as_ref()
+                    .is_some_and(|c| self.inner.store.peer(&id).is_some() && !c.device_on(&id));
                 let _ = self.inner.store.add_peer(Peer {
                     id: id.clone(),
                     name: p.name.clone(),
@@ -815,7 +826,7 @@ impl Engine {
                     can_browse: false,
                 });
                 if let Some(c) = clip {
-                    c.peer_paired(&id, keep_off);
+                    c.peer_paired(&id, keep_off || !want_clip);
                 }
                 self.emit(Event::PairDone {
                     ok: true,
@@ -824,14 +835,17 @@ impl Engine {
                 });
                 self.emit(Event::Peers);
             }
-            other => self.emit(Event::PairDone {
-                ok: false,
-                peer_name: String::new(),
-                error: Some(match other {
-                    Err(e) => e.to_string(),
-                    _ => "Pareamento recusado".into(),
-                }),
-            }),
+            other => {
+                PAIR_CLIP.with(|c| c.set(true));
+                self.emit(Event::PairDone {
+                    ok: false,
+                    peer_name: String::new(),
+                    error: Some(match other {
+                        Err(e) => e.to_string(),
+                        _ => "Pareamento recusado".into(),
+                    }),
+                });
+            }
         }
     }
 

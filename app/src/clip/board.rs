@@ -138,8 +138,26 @@ fn safe_file(n: &str) -> String {
             }
         })
         .collect();
-    if s.trim_matches('.').trim().is_empty() {
-        "arquivo".into()
+    // O Windows ignora ponto e espaço no fim do nome.
+    let s = s.trim_end_matches(['.', ' ']).to_string();
+    if s.trim().is_empty() {
+        return "arquivo".into();
+    }
+    // Nomes reservados (CON, NUL, aux.txt, COM1…) valem com qualquer extensão.
+    let stem = s.split('.').next().unwrap_or("").trim_end().to_uppercase();
+    let reservado = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || {
+        let mut ch = stem.chars();
+        let pre: String = ch.by_ref().take(3).collect();
+        let n = ch.next();
+        (pre == "COM" || pre == "LPT")
+            && ch.next().is_none()
+            && matches!(n, Some('1'..='9' | '¹' | '²' | '³'))
+    };
+    if reservado {
+        format!("_{s}")
     } else {
         s
     }
@@ -189,10 +207,16 @@ pub fn read_current(kind: Kind, cap_bytes: u64) -> Option<LocalCopy> {
 
 /// Coloca o conteúdo na área de transferência do sistema. A alteração fica registrada como do
 /// próprio app (número de sequência no Windows, dono da seleção no Linux): o observador a ignora.
-pub fn apply(p: &Payload, cache_dir: &Path) -> Result<(), String> {
-    let _own = sys::OwnChange::begin();
-    let r = match p {
-        Payload::Text(t) => with_cb(|c| c.set_text(t.clone())),
+pub fn apply(p: &Payload, cache_dir: &Path, id: &str) -> Result<(), String> {
+    enum Pronto {
+        Texto(String),
+        Imagem(ImageData<'static>),
+        Arquivo(std::path::PathBuf),
+    }
+    // Tudo que pode falhar ou demorar (decodificar, gravar) vem antes da guarda: ela só cobre a
+    // troca do conteúdo da área de transferência, para o intervalo de eco ser o mais curto possível.
+    let pronto = match p {
+        Payload::Text(t) => Pronto::Texto(t.clone()),
         Payload::Image { png } => {
             // recusa antes de decodificar: o tamanho vem do cabeçalho
             match png_pixels(png) {
@@ -200,23 +224,53 @@ pub fn apply(p: &Payload, cache_dir: &Path) -> Result<(), String> {
                 _ => return Err("imagem recusada (inválida ou grande demais)".into()),
             }
             let (w, h, rgba) = decode_png(png).ok_or("imagem inválida")?;
-            let img = ImageData {
+            Pronto::Imagem(ImageData {
                 width: w as usize,
                 height: h as usize,
                 bytes: Cow::Owned(rgba),
-            };
-            with_cb(|c| c.set_image(img))
+            })
         }
         Payload::File { name, bytes, .. } => {
-            let tag = hex::encode(&renandrop_core::crypto::sha256(&[bytes])[..6]);
+            // A pasta leva o id do item: apagar o item apaga o arquivo (`remove_cached`).
+            let tag = cache_tag(id)
+                .unwrap_or_else(|| hex::encode(&renandrop_core::crypto::sha256(&[bytes])[..6]));
             let dir = cache_dir.join(tag);
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let path = dir.join(safe_file(name));
             std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-            with_cb(|c| c.set().file_list(&[path]))
+            Pronto::Arquivo(path)
         }
     };
-    r
+    let _own = sys::OwnChange::begin();
+    match pronto {
+        Pronto::Texto(t) => with_cb(|c| c.set_text(t)),
+        Pronto::Imagem(img) => with_cb(|c| c.set_image(img)),
+        Pronto::Arquivo(path) => with_cb(|c| c.set().file_list(&[path])),
+    }
+}
+
+fn cache_tag(id: &str) -> Option<String> {
+    (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| id.to_ascii_lowercase())
+}
+
+/// Apaga o arquivo que `apply` deixou para este item.
+pub fn remove_cached(cache_dir: &Path, id: &str) {
+    if let Some(tag) = cache_tag(id) {
+        let _ = std::fs::remove_dir_all(cache_dir.join(tag));
+    }
+}
+
+/// Depois de limpar o histórico: só ficam as pastas dos itens que continuam nele.
+pub fn keep_only_cached(cache_dir: &Path, keep: &std::collections::HashSet<String>) {
+    if let Ok(rd) = std::fs::read_dir(cache_dir) {
+        for e in rd.flatten() {
+            let nome = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if !keep.contains(&nome) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
 }
 
 /// Apaga arquivos recebidos com mais de `days` dias (cache de itens aplicados).
@@ -272,6 +326,17 @@ mod tests {
         assert_eq!(safe_file("../../etc/passwd"), "passwd");
         assert_eq!(safe_file("a<b>.txt"), "a_b_.txt");
         assert_eq!(safe_file(".."), "arquivo");
+        for ruim in [
+            "CON", "nul", "aux.txt", "Com1.log", "LPT9", "prn.", "con .txt",
+        ] {
+            let s = safe_file(ruim);
+            assert!(s.starts_with('_'), "{ruim} -> {s}");
+        }
+        assert_eq!(safe_file("relatorio."), "relatorio");
+        assert_eq!(safe_file("nota.txt  "), "nota.txt");
+        assert_eq!(safe_file("console.txt"), "console.txt");
+        assert_eq!(safe_file("COM0"), "COM0");
+        assert_eq!(safe_file("confusao"), "confusao");
         assert_eq!(mime_of("x.PDF"), "application/pdf");
     }
 }

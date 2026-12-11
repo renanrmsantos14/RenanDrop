@@ -96,6 +96,7 @@ impl Node {
     fn has(&self, t: &str) -> bool {
         self.clip()
             .history("", None, 500)
+            .unwrap()
             .iter()
             .any(|i| i.text.as_deref() == Some(t))
     }
@@ -169,14 +170,19 @@ fn wait<T>(rx: &Receiver<Event>, mut f: impl FnMut(&Event) -> Option<T>) -> T {
 }
 
 fn pair(a: &Node, b: &Node) {
+    pair_with(a, b, true);
+}
+
+/// `clip_a`: o lado A liga a área de transferência no pareamento (o B sempre liga).
+fn pair_with(a: &Node, b: &Node, clip_a: bool) {
     a.eng.pair_addr(vec![b.addr()]).unwrap();
     let pick = |e: &Event| match e {
         Event::PairPrompt { req_id, .. } => Some(req_id.clone()),
         _ => None,
     };
     let (ra, rb) = (wait(&a.rx, pick), wait(&b.rx, pick));
-    a.eng.confirm_pair(&ra, true);
-    b.eng.confirm_pair(&rb, true);
+    a.eng.confirm_pair(&ra, true, clip_a);
+    b.eng.confirm_pair(&rb, true, true);
     for n in [a, b] {
         wait(&n.rx, |e| match e {
             Event::PairDone { ok, error, .. } => {
@@ -264,7 +270,7 @@ fn entrega_texto_imagem_e_arquivo_sem_eco() {
         .unwrap();
     a.copy("depois");
     assert_eq!(b.applied().1, Payload::Text("depois".into()));
-    assert_eq!(b.clip().history("", Some("image"), 10).len(), 1);
+    assert_eq!(b.clip().history("", Some("image").unwrap(), 10).len(), 1);
 
     // E no outro sentido.
     b.copy("do B");
@@ -343,7 +349,7 @@ fn desligar_com_item_na_fila_nao_entrega_o_resto() {
         n.clip().update_settings(|s| s.max_blob_mb = 100).unwrap();
     }
     for (quem_desliga, nome) in [(&b, "f1"), (&a, "f2")] {
-        let before = b.clip().history("", Some("file"), 10).len();
+        let before = b.clip().history("", Some("file").unwrap(), 10).len();
         a.clip()
             .local_copy(LocalCopy::file(nome, "", vec![7; 60_000_000]))
             .unwrap();
@@ -353,7 +359,10 @@ fn desligar_com_item_na_fila_nao_entrega_o_resto() {
         quem_desliga.on(outro, false);
         assert!(!quem_desliga.connected(outro));
         settle();
-        assert_eq!(b.clip().history("", Some("file"), 10).len(), before);
+        assert_eq!(
+            b.clip().history("", Some("file").unwrap(), 10).len(),
+            before
+        );
         assert!(!b.has(&depois));
 
         // Religar não manda o que ficou para trás.
@@ -361,7 +370,10 @@ fn desligar_com_item_na_fila_nao_entrega_o_resto() {
         linked(&a, &b);
         a.copy(&format!("{nome} novo"));
         b.gets(&format!("{nome} novo"));
-        assert_eq!(b.clip().history("", Some("file"), 10).len(), before);
+        assert_eq!(
+            b.clip().history("", Some("file").unwrap(), 10).len(),
+            before
+        );
         assert!(!b.has(&depois));
     }
 }
@@ -557,6 +569,14 @@ fn primeira_abertura_liga_os_ja_pareados_e_so_ela() {
     a.open();
     assert!(!a.clip().device_on(&c.id()));
     assert!(!a.clip().device_on(&b.id()));
+}
+
+#[test]
+fn parear_com_a_area_desligada_nasce_desligado() {
+    let (a, b) = (node("A"), node("B"));
+    pair_with(&a, &b, false);
+    assert!(!a.clip().device_on(&b.id()));
+    assert!(!a.connected(&b));
 }
 
 #[test]

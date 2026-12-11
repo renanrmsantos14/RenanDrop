@@ -135,7 +135,7 @@ fn clip_command(eng: &Engine, cmd: &str, a: &str, b: &str, rest: &str) -> anyhow
         "clip-image" => copied(LocalCopy::image(std::fs::read(rest)?)),
         "clip-list" => println!(
             "{}",
-            serde_json::json!({"type":"clip_list","items":clip.history(rest, None, 200)})
+            serde_json::json!({"type":"clip_list","items":clip.history(rest, None, 200)?})
         ),
         "clip-get" => {
             let (kind, text, sha) = match clip.payload(a) {
@@ -262,7 +262,7 @@ fn main() {
                 }
                 "yes" | "no" => {
                     if let Some(id) = last_pair.lock().unwrap().take() {
-                        eng.confirm_pair(&id, *cmd == "yes");
+                        eng.confirm_pair(&id, *cmd == "yes", true);
                     }
                 }
                 "accept" | "decline" => {

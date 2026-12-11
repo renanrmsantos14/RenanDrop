@@ -4,7 +4,8 @@
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, FILETIME, HANDLE,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, FILETIME, HANDLE,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
@@ -15,7 +16,7 @@ use windows_sys::Win32::System::RestartManager::{
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,7 +115,7 @@ impl Alvo {
         // SAFETY: só números; o retorno é um identificador novo ou nulo.
         let h = unsafe {
             OpenProcess(
-                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
                 0,
                 d.pid,
             )
@@ -154,7 +155,15 @@ impl Alvo {
         if unsafe { TerminateProcess(self.0, 0) } != 0 {
             return Ok(());
         }
-        Err(std::io::Error::last_os_error().to_string())
+        let e = std::io::Error::last_os_error();
+        // Negado com o processo já terminado (identificador sinalizado): ele já saiu, deu certo.
+        // SAFETY: identificador válido, aberto com SYNCHRONIZE; espera zero, só consulta.
+        if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
+            && unsafe { WaitForSingleObject(self.0, 0) } == WAIT_OBJECT_0
+        {
+            return Ok(());
+        }
+        Err(e.to_string())
     }
 }
 

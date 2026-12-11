@@ -191,12 +191,12 @@ fn unpair(st: St, id: String) -> Res<()> {
 }
 
 #[tauri::command]
-fn confirm_pair(st: St, req_id: String, ok: bool) {
+fn confirm_pair(st: St, req_id: String, ok: bool, clip: bool) {
     st.pending
         .lock()
         .unwrap()
         .retain(|e| !matches!(e, Event::PairPrompt { req_id: r, .. } if *r == req_id));
-    st.engine.confirm_pair(&req_id, ok);
+    st.engine.confirm_pair(&req_id, ok, clip);
 }
 
 #[tauri::command]

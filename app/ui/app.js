@@ -23,7 +23,6 @@ const S = {
   dropId: null, // cartão sob o arraste (sobrevive ao redesenho da grade)
   drawer: null, // { draft, saving }
   modals: [], // { key, node, onOutside }
-  clipOff: new Set(), // nomes pareados agora com a área de transferência desligada no pareamento
 };
 
 /* ---------- ícones ---------- */
@@ -144,11 +143,7 @@ listen("rd", ({ payload: ev }) => {
     case "pair_done":
       closeModal("pair");
       toast(ev.ok ? `Pareado com ${ev.peer_name}` : `Pareamento não concluído${ev.error ? `: ${ev.error}` : ""}`, !ev.ok);
-      refreshPeers().then(async () => {
-        if (!ev.ok || !S.clipOff.delete(ev.peer_name)) return;
-        const p = pairedPeers().find((q) => q.name === ev.peer_name);
-        if (p) { await call("clip_device", { id: p.id, on: false }); fetchClipState(); }
-      });
+      refreshPeers().then(() => { if (ev.ok) fetchClipState(); });
       break;
     case "notice": toast(ev.message); break;
     case "drag": onDrag(ev); break;
@@ -769,7 +764,7 @@ function askDiscard(title, text, discard) {
 function openPrompt(ev) {
   if (ev.type === "pair_prompt") {
     const clipSw = h("input", { type: "checkbox", checked: true });
-    const answer = (ok) => { closeModal("pair"); if (ok && !clipSw.checked) S.clipOff.add(ev.peer_name); S.snap.pending = S.snap.pending.filter((e) => e.req_id !== ev.req_id); call("confirm_pair", { reqId: ev.req_id, ok }); };
+    const answer = (ok) => { closeModal("pair"); S.snap.pending = S.snap.pending.filter((e) => e.req_id !== ev.req_id); call("confirm_pair", { reqId: ev.req_id, ok, clip: clipSw.checked }); };
     const code = ev.code.replace(/(\d{3})(\d{3})/, "$1 $2");
     openModal("pair",
       modal(`Parear com ${ev.peer_name}`,

@@ -182,7 +182,7 @@ fn pump(rx: Receiver<ClipEvent>) {
                         if let Some(c) = r.engine.clip() {
                             c.mark_applied(&id);
                         }
-                        match board::apply(&payload, &r.cache) {
+                        match board::apply(&payload, &r.cache, &id) {
                             Ok(()) => log::info!("clip: aplicado {id}"),
                             Err(e) => log::warn!("clip: não apliquei {id}: {e}"),
                         }
@@ -193,7 +193,7 @@ fn pump(rx: Receiver<ClipEvent>) {
 }
 
 /// Uma cópia feita por outro programa.
-fn on_change(kind: board::Kind, app: Option<String>, sensitive: bool) {
+fn on_change(kind: board::Kind, app: Option<String>, sensitive: bool, still: &dyn Fn() -> bool) {
     let Some(r) = rt() else { return };
     let Some(clip) = r.engine.clip() else { return };
     let s = clip.settings();
@@ -205,9 +205,18 @@ fn on_change(kind: board::Kind, app: Option<String>, sensitive: bool) {
     {
         return;
     }
+    // A cópia pode ter sido trocada entre o aviso e a leitura (ou durante ela): o que foi lido
+    // não é mais dela e é descartado; o aviso da cópia nova é tratado em seguida pelo observador.
+    if !still() {
+        return;
+    }
     let Some(mut c) = board::read_current(kind, s.max_blob() as u64) else {
         return;
     };
+    if !still() {
+        log::info!("clip: a área de transferência mudou durante a leitura; descartei");
+        return;
+    }
     c.source_app = app;
     if let Some(id) = clip.local_copy(c) {
         log::info!("clip: copiado aqui {id}");
@@ -357,9 +366,26 @@ pub fn apply_item(id: &str) -> Result<(), String> {
     let clip = r.engine.clip().ok_or("área de transferência desligada")?;
     let payload = clip.payload(id).ok_or("item não encontrado")?;
     clip.mark_applied(id);
-    board::apply(&payload, &r.cache)?;
+    board::apply(&payload, &r.cache, id)?;
     clip.touch(id);
     Ok(())
+}
+
+/// O item foi apagado: some também o arquivo que ele deixou em `clip-recebidos`.
+pub fn forget_cached(id: &str) {
+    if let Some(r) = rt() {
+        board::remove_cached(&r.cache, id);
+    }
+}
+
+/// O histórico foi limpo: some o que sobrou de arquivos de itens que já não existem.
+pub fn forget_cleared() {
+    let Some(r) = rt() else { return };
+    let Some(c) = r.engine.clip() else { return };
+    if let Ok(v) = c.history("", Some("file"), 1_000_000) {
+        let keep = v.into_iter().map(|i| i.id).collect();
+        board::keep_only_cached(&r.cache, &keep);
+    }
 }
 
 pub fn thumb(id: &str) -> Option<String> {
@@ -383,7 +409,7 @@ pub fn control(cmd: &str) -> Value {
         "clip-items" => {
             let items = rt()
                 .and_then(|r| r.engine.clip())
-                .map(|c| c.history("", None, 200))
+                .and_then(|c| c.history("", None, 200).ok())
                 .unwrap_or_default();
             json!({"items": items})
         }

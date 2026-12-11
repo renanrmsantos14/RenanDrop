@@ -130,8 +130,10 @@ fn targets(c: &RustConnection, win: u32, clipboard: u32) -> Vec<String> {
     vec![]
 }
 
-/// `handler(tipo, app de origem, sensível)` é chamado a cada cópia feita por outro programa.
-pub fn watch(handler: impl Fn(Kind, Option<String>, bool) + Send + 'static) {
+/// `handler(tipo, app de origem, sensível, ainda_vale)` é chamado a cada cópia feita por outro
+/// programa. `ainda_vale()` diz se o dono da seleção continua o da notificação: o handler a confere
+/// antes e depois de ler, e descarta o que leu se mudou.
+pub fn watch(handler: impl Fn(Kind, Option<String>, bool, &dyn Fn() -> bool) + Send + 'static) {
     let _ = std::thread::Builder::new()
         .name("clip-watch".into())
         .spawn(move || {
@@ -141,7 +143,9 @@ pub fn watch(handler: impl Fn(Kind, Option<String>, bool) + Send + 'static) {
         });
 }
 
-fn run(handler: impl Fn(Kind, Option<String>, bool)) -> Result<(), Box<dyn std::error::Error>> {
+fn run(
+    handler: impl Fn(Kind, Option<String>, bool, &dyn Fn() -> bool),
+) -> Result<(), Box<dyn std::error::Error>> {
     let (c, n) = RustConnection::connect(None)?;
     let root = c.setup().roots.get(n).ok_or("sem tela")?.root;
     let win = c.generate_id()?;
@@ -168,16 +172,25 @@ fn run(handler: impl Fn(Kind, Option<String>, bool)) -> Result<(), Box<dyn std::
     )?;
     c.flush()?;
     let me = std::process::id();
+    // Dono novo visto depois da leitura de uma cópia: é tratado na volta, sem esperar o evento
+    // (que `targets` pode ter engolido enquanto esperava a resposta).
+    let mut carry: Option<u32> = None;
     loop {
-        let Event::XfixesSelectionNotify(ev) = c.wait_for_event()? else {
-            continue;
+        let first = match carry.take() {
+            Some(o) => o,
+            None => {
+                let Event::XfixesSelectionNotify(ev) = c.wait_for_event()? else {
+                    continue;
+                };
+                if ev.selection != clipboard || ev.owner == 0 {
+                    continue;
+                }
+                ev.owner
+            }
         };
-        if ev.selection != clipboard || ev.owner == 0 {
-            continue;
-        }
         // junta rajadas (gerenciadores de área de transferência reafirmam a posse)
         std::thread::sleep(Duration::from_millis(120));
-        let mut owner = ev.owner;
+        let mut owner = first;
         while let Some(e) = c.poll_for_event()? {
             if let Event::XfixesSelectionNotify(e2) = e {
                 owner = e2.owner;
@@ -216,7 +229,12 @@ fn run(handler: impl Fn(Kind, Option<String>, bool)) -> Result<(), Box<dyn std::
         } else {
             Kind::Text
         };
-        handler(kind, app, sensitive);
+        let ainda_vale = move || clipboard_owner() == Some(owner);
+        handler(kind, app, sensitive, &ainda_vale);
+        // Se a seleção trocou de dono nesse meio-tempo, a cópia nova também tem que ser lida.
+        if let Some(now) = clipboard_owner().filter(|o| *o != owner) {
+            carry = Some(now);
+        }
     }
 }
 

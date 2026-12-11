@@ -9,10 +9,12 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::DataExchange::{
-    AddClipboardFormatListener, GetClipboardOwner, GetClipboardSequenceNumber,
-    IsClipboardFormatAvailable, RegisterClipboardFormatW,
+    AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardOwner,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -99,13 +101,52 @@ fn owner_exe() -> Option<String> {
     }
 }
 
-/// Formato padrão que gerenciadores de senha usam para pedir que a cópia não seja guardada.
+/// Formatos que gerenciadores de senha usam para pedir que a cópia não seja guardada: o
+/// `ExcludeClipboardContentFromMonitorProcessing` basta por existir; `CanIncludeInClipboardHistory`
+/// e `CanUploadToCloudClipboard` valem quando trazem o DWORD 0.
 fn sensitive() -> bool {
     // SAFETY: o nome é uma string UTF-16 terminada em zero que vive até o fim da chamada.
-    unsafe {
+    let exclui = unsafe {
         let f =
             RegisterClipboardFormatW(wide("ExcludeClipboardContentFromMonitorProcessing").as_ptr());
         f != 0 && IsClipboardFormatAvailable(f) != 0
+    };
+    exclui || dword_zero("CanIncludeInClipboardHistory") || dword_zero("CanUploadToCloudClipboard")
+}
+
+/// O formato existe e o seu conteúdo é um DWORD 0.
+fn dword_zero(name: &str) -> bool {
+    // SAFETY: o handle de `GetClipboardData` pertence à área de transferência e só é usado com ela
+    // aberta; `GlobalLock`/`GlobalUnlock` pareiam e o tamanho é conferido antes de ler.
+    unsafe {
+        let f = RegisterClipboardFormatW(wide(name).as_ptr());
+        if f == 0 || IsClipboardFormatAvailable(f) == 0 {
+            return false;
+        }
+        let mut aberta = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                aberta = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !aberta {
+            return false;
+        }
+        let mut zero = false;
+        let h = GetClipboardData(f);
+        if !h.is_null() {
+            let p = GlobalLock(h) as *const u8;
+            if !p.is_null() {
+                if GlobalSize(h) >= 4 {
+                    zero = std::ptr::read_unaligned(p as *const u32) == 0;
+                }
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+        zero
     }
 }
 
@@ -184,8 +225,10 @@ fn listen(tx: Sender<()>) {
         });
 }
 
-/// `handler(tipo, app de origem, sensível)` é chamado a cada cópia feita por outro programa.
-pub fn watch(handler: impl Fn(Kind, Option<String>, bool) + Send + 'static) {
+/// `handler(tipo, app de origem, sensível, ainda_vale)` é chamado a cada cópia feita por outro
+/// programa. `ainda_vale()` diz se a área de transferência continua a mesma da notificação: o
+/// handler a confere antes e depois de ler, e descarta o que leu se mudou.
+pub fn watch(handler: impl Fn(Kind, Option<String>, bool, &dyn Fn() -> bool) + Send + 'static) {
     let (tx, rx) = channel::<()>();
     listen(tx);
     let _ = std::thread::Builder::new()
@@ -220,7 +263,10 @@ pub fn watch(handler: impl Fn(Kind, Option<String>, bool) + Send + 'static) {
                 } else {
                     Kind::Text
                 };
-                handler(kind, owner_exe(), sensitive());
+                // Uma cópia que chegar durante a leitura fica com `seq() != last`: o laço a
+                // reprocessa na volta, e o aviso dela já está na fila.
+                let ainda_vale = move || seq() == last;
+                handler(kind, owner_exe(), sensitive(), &ainda_vale);
             }
         });
 }

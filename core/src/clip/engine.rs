@@ -12,7 +12,7 @@ use crate::session::{self, client_handshake, recv_msg, send_msg, Reader, Writer,
 use crate::store::{now_ms, Peer};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -100,6 +100,8 @@ struct Inner {
     conns: Mutex<HashMap<String, Conn>>,
     dials: Mutex<HashMap<String, Dial>>,
     applied: Mutex<Vec<(String, Instant)>>,
+    /// Ids que este aparelho recusou ou expulsou: não são pedidos de novo a cada conexão.
+    refused: Mutex<Refused>,
     clock: Mutex<i64>,
     tx: Mutex<Sender<Event>>,
     wake: (Mutex<bool>, Condvar),
@@ -110,6 +112,38 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct Clip(Arc<Inner>);
+
+/// Quantos ids recusados a memória guarda; os mais antigos saem primeiro.
+const REFUSED_MAX: usize = 2000;
+/// Quanto à frente do relógio daqui o `ts` vindo da rede pode estar.
+const SKEW_MS: i64 = 5 * 60 * 1000;
+
+/// Memória (só deste processo, limitada) dos itens que não servem para este aparelho.
+#[derive(Default)]
+struct Refused {
+    set: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl Refused {
+    fn add(&mut self, id: &str) {
+        if self.set.insert(id.to_string()) {
+            self.order.push_back(id.to_string());
+            while self.order.len() > REFUSED_MAX {
+                if let Some(old) = self.order.pop_front() {
+                    self.set.remove(&old);
+                }
+            }
+        }
+    }
+    fn has(&self, id: &str) -> bool {
+        self.set.contains(id)
+    }
+    fn clear(&mut self) {
+        self.set.clear();
+        self.order.clear();
+    }
+}
 
 /// Espera antes de tentar de novo: dobra a cada falha, até 5 min.
 fn backoff(fails: u32) -> Duration {
@@ -172,6 +206,7 @@ impl Clip {
             conns: Mutex::new(HashMap::new()),
             dials: Mutex::new(HashMap::new()),
             applied: Mutex::new(Vec::new()),
+            refused: Mutex::new(Refused::default()),
             clock: Mutex::new(clock),
             tx: Mutex::new(tx),
             wake: (Mutex::new(false), Condvar::new()),
@@ -317,8 +352,8 @@ impl Clip {
     }
 
     /// `kind`: text, image, file ou `None` (todos). A busca olha texto, nome e OCR.
-    pub fn history(&self, query: &str, kind: Option<&str>, limit: usize) -> Vec<Item> {
-        self.0.store.history(query, kind, limit).unwrap_or_default()
+    pub fn history(&self, query: &str, kind: Option<&str>, limit: usize) -> Result<Vec<Item>> {
+        self.0.store.history(query, kind, limit)
     }
 
     pub fn payload(&self, id: &str) -> Option<Payload> {
@@ -359,10 +394,24 @@ impl Clip {
     fn purge(&self) {
         let _m = lock(&self.0.manut);
         let s = self.settings();
-        let _ = self
-            .0
-            .store
-            .purge(now_ms(), s.retention_days, s.store_cap_mb * 1024 * 1024);
+        if let Ok((_, gone)) =
+            self.0
+                .store
+                .purge_ids(now_ms(), s.retention_days, s.store_cap_mb * 1024 * 1024)
+        {
+            // Expulso por idade ou teto: pedir de volta só o faria voltar a ser expulso.
+            let mut r = lock(&self.0.refused);
+            for id in &gone {
+                r.add(id);
+            }
+        }
+    }
+
+    fn refuse(&self, id: &str) {
+        lock(&self.0.refused).add(id);
+    }
+    fn is_refused(&self, id: &str) -> bool {
+        lock(&self.0.refused).has(id)
     }
 
     /// Traz o histórico do RenanClip antigo (`db` é o banco dele, que só é lido). Nada do que vem
@@ -380,6 +429,7 @@ impl Clip {
             let (res, novos) = self.0.store.import(&copia, &self.0.me, &atual, now_ms())?;
             if let Some(s) = novos {
                 *lock(&self.0.settings) = s;
+                lock(&self.0.refused).clear();
             }
             Ok(res)
         })();
@@ -411,6 +461,21 @@ impl Clip {
             let mut s = g.clone();
             f(&mut s);
             let s = s.clamp();
+            if (
+                s.sync_images,
+                s.sync_files,
+                s.max_blob_mb,
+                s.store_cap_mb,
+                s.retention_days,
+            ) != (
+                g.sync_images,
+                g.sync_files,
+                g.max_blob_mb,
+                g.store_cap_mb,
+                g.retention_days,
+            ) {
+                lock(&self.0.refused).clear(); // outro critério: o que foi recusado pode servir agora
+            }
             let saved = serde_json::to_string(&s)
                 .map_err(anyhow::Error::from)
                 .and_then(|j| self.0.store.set_setting("settings", &j));
@@ -847,7 +912,8 @@ impl Clip {
         self.0.store.has_row(id).is_none_or(|mine| ts > mine)
     }
 
-    fn receive(&self, peer: &str, meta: ClipMeta, payload: Payload) {
+    fn receive(&self, peer: &str, mut meta: ClipMeta, payload: Payload) {
+        meta.ts = meta.ts.min(now_ms().saturating_add(SKEW_MS));
         let (name, mime, text, blob): (_, _, _, Option<&[u8]>) = match &payload {
             Payload::Text(t) => (String::new(), "text/plain".into(), Some(t.clone()), None),
             Payload::Image { png } => (String::new(), "image/png".into(), None, Some(png)),
@@ -1021,7 +1087,13 @@ impl Channel {
                 let ids: Vec<String> = items
                     .into_iter()
                     .take(INVENTORY * 2)
-                    .filter(|(id, ts)| valid_code(id) && *ts >= cutoff && self.clip.needs(id, *ts))
+                    .filter(|(id, ts)| {
+                        let ts = (*ts).min(now_ms().saturating_add(SKEW_MS));
+                        valid_code(id)
+                            && ts >= cutoff
+                            && !self.clip.is_refused(id)
+                            && self.clip.needs(id, ts)
+                    })
                     .map(|(id, _)| id)
                     .collect();
                 if !ids.is_empty() {
@@ -1048,6 +1120,8 @@ impl Channel {
         if meta.live {
             meta.ts = meta.ts.max(now_ms());
         }
+        // Relógio errado do outro lado não pode fixar um item no topo para sempre.
+        meta.ts = meta.ts.min(now_ms().saturating_add(SKEW_MS));
         if !self.clip.needs(&meta.id, meta.ts) {
             return;
         }
@@ -1055,10 +1129,9 @@ impl Channel {
         match meta.kind.as_str() {
             "text" => {
                 let Some(t) = meta.text.take() else { return };
-                if !t.is_empty()
-                    && t.len() <= MAX_TEXT
-                    && content_id("text", "", t.as_bytes()) == meta.id
-                {
+                if t.len() > MAX_TEXT {
+                    self.clip.refuse(&meta.id);
+                } else if !t.is_empty() && content_id("text", "", t.as_bytes()) == meta.id {
                     self.clip.receive(&self.peer, meta, Payload::Text(t));
                 }
             }
@@ -1076,6 +1149,8 @@ impl Channel {
                         meta,
                         buf: Vec::new(),
                     });
+                } else {
+                    self.clip.refuse(&meta.id);
                 }
             }
             _ => {}
@@ -1201,5 +1276,20 @@ mod tests {
             .map(|n| backoff(*n).as_secs())
             .collect();
         assert_eq!(s, [2, 4, 8, 256, 300, 300, 300]);
+    }
+
+    #[test]
+    fn recusados_sao_lembrados_com_limite_e_podem_ser_esquecidos() {
+        let mut r = Refused::default();
+        r.add("a");
+        r.add("a");
+        assert!(r.has("a") && r.order.len() == 1);
+        for i in 0..REFUSED_MAX + 10 {
+            r.add(&format!("x{i}"));
+        }
+        assert_eq!(r.set.len(), REFUSED_MAX);
+        assert!(!r.has("a") && !r.has("x0") && r.has(&format!("x{}", REFUSED_MAX + 9)));
+        r.clear();
+        assert!(!r.has("x20") && r.order.is_empty());
     }
 }

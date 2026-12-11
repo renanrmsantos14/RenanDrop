@@ -23,13 +23,14 @@ pub fn clip_history(
     query: Option<String>,
     kind: Option<String>,
     limit: Option<usize>,
-) -> Vec<Item> {
-    let Ok(c) = clip() else { return vec![] };
-    c.history(
-        query.as_deref().unwrap_or(""),
-        kind.as_deref().filter(|k| !k.is_empty()),
-        limit.unwrap_or(100).min(500),
-    )
+) -> Res<Vec<Item>> {
+    clip()?
+        .history(
+            query.as_deref().unwrap_or(""),
+            kind.as_deref().filter(|k| !k.is_empty()),
+            limit.unwrap_or(100).min(500),
+        )
+        .map_err(|e| e.to_string())
 }
 
 /// Miniatura de imagem como data URL (PNG de até 96 px).
@@ -44,20 +45,24 @@ pub fn clip_copy(id: String) -> Res<()> {
     super::apply_item(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clip_pin(id: String, pinned: bool) -> Res<()> {
     clip()?.pin(&id, pinned).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clip_delete(id: String) -> Res<()> {
-    clip()?.delete(&id).map_err(|e| e.to_string())
+    clip()?.delete(&id).map_err(|e| e.to_string())?;
+    super::forget_cached(&id);
+    Ok(())
 }
 
 /// Apaga tudo que não está fixado; devolve quantos itens saíram.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clip_clear() -> Res<usize> {
-    clip()?.clear().map_err(|e| e.to_string())
+    let n = clip()?.clear().map_err(|e| e.to_string())?;
+    super::forget_cleared();
+    Ok(n)
 }
 
 #[tauri::command]
@@ -130,7 +135,7 @@ pub fn clip_set_settings(patch: Value) -> Res<Value> {
     serde_json::to_value(s).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clip_set_paused(paused: bool) -> Res<()> {
     let r = clip()?.set_paused(paused).map_err(|e| e.to_string());
     super::sync_tray();

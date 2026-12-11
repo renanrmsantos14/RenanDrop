@@ -1,8 +1,8 @@
 # Unificar RenanClip no RenanDrop
 
 - Nível: 3 (migra o histórico real do RenanClip e muda quem recebe a área de transferência)
-- Etapa: 5 de 7 Construir
-- Próximo passo: tarefas 2 e 3 · em paralelo
+- Etapa: 6 de 7 Revisar e verificar
+- Próximo passo: PR para a main
 - Branch e PR: feat/unificar-renanclip · ainda não
 - Protótipo: C, lista única com filtro (Tudo, Copiados, Arquivos)
 - Go: 11/12/2026 10:32, Renan (construção até o PR; ações críticas com card próprio)
@@ -31,12 +31,12 @@
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
 | 1 | Núcleo Rust: `core/src/clip/{store,proto,engine}.rs`, canal em `engine.rs`, espera progressiva, `docs/protocolo.md` (Opus) | - | 1, 3, 4, 7, 10 | testes com dois motores: entrega, não pareado, desligado com fila, religar não manda o passado (duas direções), três motores sem repasse ao desligado, par refeito na v0.0.19, reinício com item pendente, lista ilegível = ninguém, pausa, desfazer par, eco, versão antiga; CI | 3 | Feito: `core/src/clip/{engine,devices,store,proto,settings}.rs`, API `Engine::open_clip`, `renandrop-cli serve --clip`, canal em `docs/protocolo.md`. `core/tests/clip.rs`: 14 testes com motores reais no CI. Conversa com Kotlin e captura real no PC ficam para as tarefas 2 e 3 |
-| 2 | Protocolo Android: canal em `Node.kt`, `Clip.kt` (Opus) | 1 | 1, 3, 4 | teste de interoperabilidade Kotlin com `renandrop-cli`; CI | 3 | |
-| 3 | PC: captura, aplicar, OCR, atalho, lista rápida, pausa (`app/src/clip/*`) (Sonnet) | 1 | 1, 6, 7 | CI: Linux com Xvfb e Windows com dois perfis, copiar em A e ler em B, imagem sem eco, queda ao iniciar não vira ciclo | 3 | |
-| 4 | PC: lista única, filtros, busca, chave por aparelho, ajustes; `DESIGN.md` (Sonnet) (tela: ui-ux-pro-max, emil-design-eng) | 3 | 3, 5, 7 | prints no CI, `ux-audit` Fluxo | 3 | |
-| 5 | Android: SQLite, serviço único, bloco, dois alvos de compartilhar (Sonnet) | 2 | 2, 3, 7 | testes JVM e `android-smoke` | 3 | |
-| 6 | Android: lista única, filtros, chave por aparelho, ajustes (Sonnet) (tela: ui-ux-pro-max, emil-design-eng) | 5 | 3, 5 | prints do emulador no CI | 3 | |
-| 7 | PC: trazer histórico e encerrar o antigo (Opus) | 3, 4 | 8, 9 | CI Windows e Linux com RenanClip real v0.0.16 e banco de teste: linhas iguais, repetir após apagar, falha no meio, volta | 3 | |
+| 2 | Protocolo Android: canal em `Node.kt`, `Clip.kt` (Opus) | 1 | 1, 3, 4 | teste de interoperabilidade Kotlin com `renandrop-cli`; CI | 3 | Feito: canal da área de transferência no módulo `protocol` do Android (`Node.kt`, `Clip.kt`, `ClipChannel.kt`) com `ClipTest.kt`; interoperabilidade no CI |
+| 3 | PC: captura, aplicar, OCR, atalho, lista rápida, pausa (`app/src/clip/*`) (Sonnet) | 1 | 1, 6, 7 | CI: Linux com Xvfb e Windows com dois perfis, copiar em A e ler em B, imagem sem eco, queda ao iniciar não vira ciclo | 3 | Feito: `app/src/clip/*` (captura Windows/Linux, aplicar, OCR, atalho, lista rápida, pausa) e scripts e2e de Linux e Windows |
+| 4 | PC: lista única, filtros, busca, chave por aparelho, ajustes; `DESIGN.md` (Sonnet) (tela: ui-ux-pro-max, emil-design-eng) | 3 | 3, 5, 7 | prints no CI, `ux-audit` Fluxo | 3 | Feito: lista única com filtros, busca e chave por aparelho na janela do PC (`app/ui`), `DESIGN.md` atualizado |
+| 5 | Android: SQLite, serviço único, bloco, dois alvos de compartilhar (Sonnet) | 2 | 2, 3, 7 | testes JVM e `android-smoke` | 3 | Feito: `NodeService` do Android com SQLite, bloco rápido e dois alvos de compartilhar (`Clip*.kt`, `SqliteClipStore.kt`) |
+| 6 | Android: lista única, filtros, chave por aparelho, ajustes (Sonnet) (tela: ui-ux-pro-max, emil-design-eng) | 5 | 3, 5 | prints do emulador no CI | 3 | Feito: lista única na tela principal do Android (`ClipList.kt`), prints no `android-prints.sh` |
+| 7 | PC: trazer histórico e encerrar o antigo (Opus) | 3, 4 | 8, 9 | CI Windows e Linux com RenanClip real v0.0.16 e banco de teste: linhas iguais, repetir após apagar, falha no meio, volta | 3 | Feito: importa o histórico do RenanClip e o encerra com um clique (`legacy*.rs`, `core/src/clip/legacy.rs`), testes `clip_legado.rs` e `e2e-clip-legado.py` |
 | 8 | Revisão adversarial do diff, skills `verificar-*`, docs, PR para a main (Opus) | 1 a 7 | todos | revisão sem achado válido, CI verde | 3 | |
 | 9 | Crítica A: publicar | 8 | 10 | ver ações críticas | 4 | |
 | 10 | Crítica B: trazer histórico no notebook | 9 | 1, 8, 9 | ver ações críticas | 4 | |
