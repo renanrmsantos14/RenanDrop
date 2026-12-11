@@ -296,17 +296,6 @@ impl Store {
             })?)
     }
 
-    pub fn exists_live(&self, id: &str) -> bool {
-        self.c()
-            .query_row("SELECT 1 FROM items WHERE id=? AND deleted=0", [id], |_| {
-                Ok(())
-            })
-            .optional()
-            .ok()
-            .flatten()
-            .is_some()
-    }
-
     pub fn has_row(&self, id: &str) -> Option<i64> {
         self.c()
             .query_row(
@@ -520,19 +509,6 @@ impl Store {
                 r.get(0)
             })
             .unwrap_or(0)
-    }
-
-    /// Item mais recente (para a guarda contra repetição do mesmo conteúdo).
-    pub fn latest_id(&self) -> Option<String> {
-        self.c()
-            .query_row(
-                "SELECT id FROM items WHERE deleted=0 ORDER BY ts DESC LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten()
     }
 }
 

@@ -6,10 +6,10 @@ Uso (runner windows-latest, sessão de desktop interativa):
 A área de transferência do Windows é única por sessão: um lado é o app (que a observa e aplica) e
 o outro é o CLI, que só fala com o histórico. Prova texto e imagem nos dois sentidos, sem eco, pausa.
 """
-import json, os, random, struct, subprocess, sys, time, zlib
+import os, random, struct, subprocess, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_clip_common as t
-from e2e_clip_common import check, log, until
+from e2e_clip_common import check, until
 
 if len(sys.argv) != 3:
     sys.exit("uso: python scripts/e2e-clip-windows.py <pasta dos .exe> <pasta de saída>")

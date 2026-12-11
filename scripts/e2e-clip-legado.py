@@ -10,7 +10,7 @@ automático sai e volta idêntico; o RenanClip antigo ainda abre com o que tinha
 import hashlib, os, shutil, sqlite3, subprocess, sys, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_clip_common as t
-from e2e_clip_common import check, log, until
+from e2e_clip_common import check, until
 
 # Mexe na trava e no início automático do RenanClip: nunca na máquina de alguém.
 if os.environ.get("GITHUB_ACTIONS") != "true":
