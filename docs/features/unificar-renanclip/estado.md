@@ -2,7 +2,7 @@
 
 - Nível: 3 (migra o histórico real do RenanClip e muda quem recebe a área de transferência)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 1 · sozinho
+- Próximo passo: tarefas 2 e 3 · em paralelo
 - Branch e PR: feat/unificar-renanclip · ainda não
 - Protótipo: C, lista única com filtro (Tudo, Copiados, Arquivos)
 - Go: 11/12/2026 10:32, Renan (construção até o PR; ações críticas com card próprio)
@@ -30,7 +30,7 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
-| 1 | Núcleo Rust: `core/src/clip/{store,proto,engine}.rs`, canal em `engine.rs`, espera progressiva, `docs/protocolo.md` (Opus) | - | 1, 3, 4, 7, 10 | testes com dois motores: entrega, não pareado, desligado com fila, religar não manda o passado (duas direções), três motores sem repasse ao desligado, par refeito na v0.0.19, reinício com item pendente, lista ilegível = ninguém, pausa, desfazer par, eco, versão antiga; CI | 3 | |
+| 1 | Núcleo Rust: `core/src/clip/{store,proto,engine}.rs`, canal em `engine.rs`, espera progressiva, `docs/protocolo.md` (Opus) | - | 1, 3, 4, 7, 10 | testes com dois motores: entrega, não pareado, desligado com fila, religar não manda o passado (duas direções), três motores sem repasse ao desligado, par refeito na v0.0.19, reinício com item pendente, lista ilegível = ninguém, pausa, desfazer par, eco, versão antiga; CI | 3 | Feito: `core/src/clip/{engine,devices,store,proto,settings}.rs`, API `Engine::open_clip`, `renandrop-cli serve --clip`, canal em `docs/protocolo.md`. `core/tests/clip.rs`: 14 testes com motores reais no CI. Conversa com Kotlin e captura real no PC ficam para as tarefas 2 e 3 |
 | 2 | Protocolo Android: canal em `Node.kt`, `Clip.kt` (Opus) | 1 | 1, 3, 4 | teste de interoperabilidade Kotlin com `renandrop-cli`; CI | 3 | |
 | 3 | PC: captura, aplicar, OCR, atalho, lista rápida, pausa (`app/src/clip/*`) (Sonnet) | 1 | 1, 6, 7 | CI: Linux com Xvfb e Windows com dois perfis, copiar em A e ler em B, imagem sem eco, queda ao iniciar não vira ciclo | 3 | |
 | 4 | PC: lista única, filtros, busca, chave por aparelho, ajustes; `DESIGN.md` (Sonnet) (tela: ui-ux-pro-max, emil-design-eng) | 3 | 3, 5, 7 | prints no CI, `ux-audit` Fluxo | 3 | |
