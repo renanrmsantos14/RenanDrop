@@ -8,12 +8,16 @@ RenanMeet e RenanTalk; função nova; apagar o repositório, os dados ou o execu
 
 ## Como
 - **Uma conexão.** A área de transferência usa a porta, a descoberta, o pareamento e a sessão cifrada do RenanDrop (47821, ECDH efêmero + estático). A primeira mensagem cifrada `clip` abre um canal duradouro; nele correm as mensagens atuais do RenanClip (`inv`, `want`, `clip`, blocos, `ping`). Saem do RenanClip o pareamento, a descoberta, a porta e a cifra próprios. Versão antiga do RenanDrop recusa a mensagem e fecha; quem chamou espera cada vez mais (até 5 min) para tentar de novo.
-- **Quem recebe.** Só aparelho pareado e com a chave "Área de transferência" ligada **nos dois lados**. Os já pareados na primeira abertura nascem ligados (decisão do Renan). A lista de desligados fica nos dados da área de transferência, não em `peers.json`, para voltar de versão não religar ninguém. Desligar ou desfazer o pareamento derruba o canal na hora; cada item e cada envio confere a permissão de novo.
-- **Dados (PC).** `clip/historico.db` no perfil do RenanDrop, mesmo SQLite do RenanClip. Sem chaves dentro dele.
-- **Trazer o histórico.** Com o RenanClip instalado, o app mostra "Trazer histórico e encerrar o RenanClip". Só o clique executa: (1) cópia consistente do SQLite antigo, aberto só para leitura; (2) confere `integrity_check` e contagem; (3) copia itens, lápides e ajustes, sem chaves nem aparelhos, numa transação; (4) encerra o processo que segura `renanclip.lock`, achado pelo PID (Restart Manager no Windows, `/proc/locks` no Linux) e só se o executável for o do RenanClip; (5) grava o valor do início automático num arquivo e o remove. Falhou antes do 4: nada muda. Enquanto o antigo roda, a área de transferência do app novo fica em espera, para não haver cópia em dobro.
-- **Android.** O app novo não lê o histórico do antigo; o PC manda os últimos 200. O texto avisa para desinstalar ou desligar o RenanClip.
+- **Quem recebe.** Só aparelho pareado e ligado **nos dois lados**. A lista de **ligados** fica em `clip/aparelhos.json` (`id → desde quando`), gravada de forma atômica. Só na primeira abertura (arquivo nunca existiu, marcado também em `config.json`) ela nasce com todos os já pareados. Arquivo ilegível ou sumido depois disso = ninguém ligado, com aviso. Aparelho pareado depois nasce desligado, e a tela de pareamento oferece ligar. Desligar ou desfazer o pareamento tira da lista e derruba o canal na hora; a permissão é conferida a cada envio e a cada item recebido.
+- **O que cada um recebe.** Cada item guarda a hora **local** em que entrou aqui (`visto`). `inv`, `want` e o envio ao vivo só entregam itens com `visto` a partir do "desde" daquele aparelho; pedido por item fora disso é ignorado. Ligar de novo conta do zero. Item importado tem `visto = 0`: nunca é enviado, até ser copiado de novo.
+- **Pausar** fecha os canais e não abre outros: nada sai nem entra.
+- **Dados (PC).** `clip/historico.db` no perfil do RenanDrop, mesmo SQLite do RenanClip, sem chaves dentro.
+- **Trazer o histórico.** Com o RenanClip instalado, o app mostra "Trazer histórico e encerrar o RenanClip". Só o clique executa, nesta ordem: (1) encerra o processo que segura `renanclip.lock`, achado pelo PID (Restart Manager no Windows, `/proc/locks` no Linux, nunca abrindo o arquivo) e só se o executável for o do RenanClip; (2) copia o banco (`.db`, `-wal`, `-shm`) para uma pasta temporária e abre só a cópia; (3) `integrity_check` e contagem; (4) numa transação, traz itens, fixados e lápides; o que já existe aqui, vivo ou apagado, vence, e os ids já importados ficam registrados para nunca voltarem; ajustes só na primeira vez, sem nome, início automático nem atualização; (5) grava num arquivo o valor do início automático e o remove. Falhou no 2 a 4: desfaz a transação, reabre o antigo e mostra o erro.
+- **Antigo aberto.** Enquanto a trava dele está presa (conferida a cada 5 s), a área de transferência do app novo fica em espera, com aviso fixo na janela e na bandeja.
+- **Falha isolada.** Sem abrir, o envio de arquivos segue e a tela mostra o erro. Marcador "iniciando" em disco: se a última subida não passou de 60 s, o app abre com a área de transferência desligada e um botão para tentar. Imagem recebida acima de 50 MP é recusada antes de decodificar.
+- **Sem eco.** Windows e Linux ignoram a alteração da área de transferência feita pelo próprio app (número de sequência e dono), não só pelo id.
+- **Android.** O app novo não lê o histórico do antigo; a lista começa vazia e enche a partir da atualização. O texto avisa para desinstalar ou desligar o RenanClip.
 - **PC.** Janela única do RenanDrop. Ctrl+Alt+V abre a lista rápida num processo filho que morre ao fechar. A bandeja ganha "Pausar área de transferência".
-- **Falha isolada.** Se a área de transferência não abrir, o envio de arquivos segue e a tela mostra o erro.
 
 ## Cenários de aceite
 1. Copiei texto, imagem ou arquivo no PC A → aparece e dá para colar no B, e o item entra na lista com a hora.
@@ -23,12 +27,12 @@ RenanMeet e RenanTalk; função nova; apagar o repositório, os dados ou o execu
 5. Filtros Tudo, Copiados e Arquivos e a busca (texto, nome, OCR) mostram só o que casa.
 6. Ctrl+Alt+V → escolher cola no programa anterior.
 7. Pausa, app ignorado, conteúdo marcado como sensível, retenção, fixar, apagar e limpar funcionam como no RenanClip.
-8. Trazer histórico → mesma contagem de itens e fixados; original idêntico; antigo encerrado e fora do início automático. Repetir não duplica.
-9. Voltar: abrir o RenanClip antigo funciona, com o histórico que tinha.
+8. Trazer histórico → mesmas linhas (itens, fixados, lápides) na cópia e aqui; nenhuma linha do original muda; nada vai a outro aparelho; antigo encerrado e fora do início automático. Repetir não duplica.
+9. Voltar: abrir o RenanClip antigo funciona, com o histórico que tinha; o app novo percebe e entra em espera com aviso.
 10. Envio de arquivos, pastas e navegação remota seguem passando nos testes atuais; um lado atualizado e o outro não também envia arquivo.
 
 ## Não pode acontecer
 Vazar cópia a quem não está pareado e ligado; perder ou alterar o histórico original; encerrar processo que não seja o RenanClip; eco (um item indo e voltando); item apagado reaparecer por causa da migração; o envio de arquivos quebrar.
 
 ## Irreversível
-Publicar (os aparelhos se atualizam sozinhos; volta só com versão nova) e o que já foi enviado a um aparelho (não se recolhe).
+Publicar (o aviso de versão nova aparece nos aparelhos; volta só com outra versão, instalada em cada um) e o que já foi enviado a um aparelho (não se recolhe).
