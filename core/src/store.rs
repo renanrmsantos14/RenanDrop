@@ -32,6 +32,8 @@ pub struct Settings {
     pub remotes: Vec<String>,
     /// Lista branca de pastas que aparelhos autorizados podem navegar e baixar. Vazia por padrão.
     pub shared_dirs: Vec<crate::browse::SharedDir>,
+    /// A área de transferência já abriu alguma vez neste perfil (ver clip/aparelhos.json).
+    pub clip_iniciada: bool,
 }
 
 impl Default for Settings {
@@ -49,6 +51,7 @@ impl Default for Settings {
             auto_update: true,
             remotes: Vec::new(),
             shared_dirs: Vec::new(),
+            clip_iniciada: false,
         }
     }
 }
@@ -119,7 +122,7 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn write_atomic(path: &Path, data: &[u8], secret: bool) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8], secret: bool) -> Result<()> {
     let tmp = path.with_extension("tmp");
     {
         let mut opts = fs::OpenOptions::new();

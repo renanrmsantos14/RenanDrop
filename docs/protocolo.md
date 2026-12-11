@@ -1,7 +1,7 @@
 # Protocolo RenanDrop (v1)
 
 Especificação para quem implementa outro cliente (o app Android em Kotlin segue este documento).
-Referência de código: `core/src/{session,crypto,pairing,transfer,tailnet}.rs`. Tudo é TCP. Inteiros em big-endian.
+Referência de código: `core/src/{session,crypto,pairing,transfer,tailnet}.rs` e `core/src/clip/`. Tudo é TCP. Inteiros em big-endian.
 
 ## Primitivas (todas existem no JDK / Android API 26+)
 | Uso | Algoritmo |
@@ -82,6 +82,55 @@ O aparelho pareado pede; o PC só lê. Um pedido por conexão de sessão (tipo 1
 - **Caminho estrito**: o PC recusa (sem consertar) componente vazio, `.`, `..`, `\`, `:`, caractere de controle, nome com mais de 255 bytes e caminho com mais de 4.096. Depois resolve links (`canonicalize`) e exige que o alvo continue dentro da pasta; links que escapam somem da listagem e não se baixam. A pasta de perfil (chaves) nunca aparece.
 - **Limites**: arquivo até 4 GiB; 60 pedidos por minuto por aparelho; um download por vez por aparelho.
 - O download aparece no PC como envio (`Baixado pelo aparelho: <nome>`) e no cliente cai na pasta de recebidos.
+
+## Área de transferência (canal `clip`)
+Uma sessão (tipo 1) cuja primeira mensagem é `clip` vira um canal duradouro, de mão dupla, um por aparelho. Código de referência: `core/src/clip/`. Exemplos literais dos corpos JSON (tipo 1) abaixo; campo desconhecido é ignorado.
+
+### O que cada aparelho guarda
+Por aparelho **ligado**, em gravação atômica:
+- `codigo`: 16 bytes aleatórios em 32 caracteres hex minúsculos, sorteados **a cada vez** que a chave daquele aparelho é ligada aqui;
+- `visto`: o último `codigo` recebido do outro (nulo no começo);
+- `desde`: marca de tempo (ms); só itens com `copiado_aqui >= desde` podem ir para ele.
+
+Desligar ou desfazer o par apaga a entrada. A entrada só vale se o aparelho está pareado e `desde >=` a hora do pareamento. Não conseguiu ler: ninguém ligado. Não conseguiu gravar ao ligar ou ao trocar o código: não liga.
+
+Por item do histórico: `copiado_aqui` = quando foi copiado **neste** aparelho (nulo se só foi recebido ou importado; apagar o item zera). Receber um item nunca o altera. Um item recebido e depois copiado de novo aqui passa a ter.
+
+`desde` e `copiado_aqui` saem do mesmo relógio, que só anda para frente: `max(agora, último + 1)`, iniciado com o maior dos dois já gravado. Assim acertar a hora do sistema não faz o passado parecer novo.
+
+### Abertura
+1. Cliente: aperto de mão normal e `{"t":"clip","code":"<codigo meu para ele>"}`.
+2. Servidor: se está pausado, se o aparelho não está ligado aqui ou se o código não é válido, **fecha sem responder** (versão antiga faz o mesmo, por não conhecer a mensagem). Senão compara com `visto`: diferente (ou nulo) → `desde = agora`, `visto = code`, grava. Só depois responde `{"t":"clip_ok","code":"<codigo meu para ele>"}`.
+3. Cliente: recebe `clip_ok` e faz a mesma comparação e gravação. Qualquer outra resposta = falha.
+4. Os dois mandam `inv`.
+
+**Um canal por aparelho.** Chegou outro com um já aberto: se os dois foram abertos pelo mesmo lado, o novo substitui o velho; se por lados diferentes, fica o aberto pelo aparelho de **menor id** (comparação do texto hex) e o outro é fechado. Canal velho que perdeu a permissão não conta.
+
+**Quando ligar.** Os dois lados tentam, se ligado, sem pausa e sem canal. Falhou (inclusive versão antiga): espera 2, 4, 8 … até 300 s, por aparelho. Volta ao começo quando a descoberta vê o aparelho ou o endereço muda, ao ligar a chave, parear, tirar da pausa, ou depois de um canal que durou 30 s. Para não abrirem dois, o de maior id espera 1,5 s antes da primeira tentativa.
+
+**Vida.** 15 s sem enviar nada: `ping`. 45 s sem receber nada: caiu. `ping` se responde com `pong`.
+
+### Mensagens
+| Mensagem | Significado |
+|---|---|
+| `{"t":"inv","items":[["<id>",<ts>],…]}` | até 200 itens mais novos que **podem** ir para o outro; `ts` = `copiado_aqui` |
+| `{"t":"want","ids":["<id>",…]}` | peço estes (até 400). Pede quem não tem o item ou tem com `ts` (ou hora em que foi apagado) menor; item mais velho que a retenção não se pede |
+| `{"t":"clip","id":"…","ts":1,"kind":"text","mime":"text/plain","name":"","size":3,"live":true,"text":"olá"}` | um item. `live: true` = acabou de ser copiado: aplicar na área de transferência; `false` = reposição: só entra na lista. `text` só em `kind:"text"`, até 1 MiB em UTF-8; `size` em bytes |
+| `{"t":"ping"}`, `{"t":"pong"}` | manter vivo |
+| `t` desconhecido | ignorar (versão futura) |
+
+`kind`: `text`, `image` (sempre PNG, `name` vazio) ou `file`. Ao receber `live: true`, a hora do item é `max(ts, agora daqui)`.
+
+**Id** = primeiros 16 bytes, em hex minúsculo, de `SHA-256(kind ‖ 0x00 ‖ name ‖ 0x00 ‖ conteúdo)`, com `name` vazio em texto e imagem. Quem recebe recalcula e descarta o que não bate.
+
+**Blocos.** Em `image` e `file`, logo depois do `clip` vão quadros tipo `2` (dados): `id(16 bytes) ‖ posição u32 ‖ dados (até 256 KiB)`, em ordem, sem intercalar com outro `clip`. Posição inesperada ou dados além de `size` fecham o canal. Um `clip` novo descarta o anterior incompleto. Blocos de item recusado são ignorados.
+
+### Regras de segurança (não são opcionais)
+- **A cada quadro enviado** (inclusive cada bloco) e a cada item recebido, conferir: pareado, ligado, sem pausa, e os dois códigos do canal ainda iguais aos gravados. Falhou: fechar.
+- A fila de envio guarda só ids; o conteúdo é lido na hora de escrever, e só se `copiado_aqui >= desde`. `want` de qualquer outro item é ignorado.
+- Desligar, pausar, desfazer o par: fechar na hora; nada do que estava na fila sai.
+- Recusar em silêncio, sem fechar: acima do teto configurado (padrão 10 MB), imagem que não é PNG ou passa de 50 milhões de pixels **pelo cabeçalho** (antes de decodificar), nome vazio, `.`, `..`, com `/`, `\`, `:`, caractere de controle ou mais de 255 bytes.
+- Sem eco: o conteúdo aplicado pelo app não é cópia nova (ignorar o mesmo id por 4 s, além da proteção do sistema).
 
 ## Rotas (só para exibir)
 O app mostra por onde a conexão foi: `lan` (10/8, 172.16/12, 192.168/16, link-local), `tailnet` (100.64.0.0/10 ou fd7a:115c:a1e0::/48), `local` (127/8) ou `internet`. A ordem de tentativa é LAN → tailnet. A cifra e o pareamento são os mesmos em qualquer rota.

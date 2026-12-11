@@ -257,6 +257,13 @@ pub enum Msg {
         root: String,
         path: String,
     },
+    // Área de transferência: abre o canal duradouro (ver clip::proto).
+    Clip {
+        code: String,
+    },
+    ClipOk {
+        code: String,
+    },
 }
 
 pub fn send_msg(w: &mut Writer, m: &Msg) -> Result<()> {

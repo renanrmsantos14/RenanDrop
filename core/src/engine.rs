@@ -2,6 +2,7 @@
 //! A interface (Tauri, CLI ou testes) conversa só com `Engine` e recebe `Event`s.
 
 use crate::browse::{self, RateLimit, SharedDir};
+use crate::clip::{self, Clip};
 use crate::crypto::*;
 use crate::discovery::Discovery;
 use crate::fsx;
@@ -217,6 +218,14 @@ struct Inner {
     /// Download em andamento por aparelho → id da pasta liberada de onde ele sai.
     pulling: Mutex<HashMap<String, String>>,
     seq: AtomicUsize,
+    clip: Mutex<ClipSlot>,
+}
+
+/// Área de transferência: abre à parte, e o erro dela não atrapalha os arquivos.
+#[derive(Default)]
+struct ClipSlot {
+    open: Option<Clip>,
+    error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -291,6 +300,7 @@ impl Engine {
             rate: RateLimit::default(),
             pulling: Mutex::new(Default::default()),
             seq: AtomicUsize::new(0),
+            clip: Mutex::default(),
         });
         let eng = Engine { inner };
         eng.spawn_acceptor(listener);
@@ -404,7 +414,7 @@ impl Engine {
     }
 
     /// Endereços candidatos do aparelho: manual, mDNS e tailnet, sem repetir, LAN antes da tailnet.
-    fn addrs_for(&self, id: &str) -> Vec<SocketAddr> {
+    pub(crate) fn addrs_for(&self, id: &str) -> Vec<SocketAddr> {
         let mut v = self
             .inner
             .manual
@@ -671,7 +681,57 @@ impl Engine {
         Ok(prog.total)
     }
 
+    // ───────────── Área de transferência ─────────────
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.inner.store
+    }
+
+    /// Abre a área de transferência. Falhou: o erro fica em `clip_status` e o resto segue igual;
+    /// sem abrir, este aparelho se comporta como uma versão antiga. `standby`: começa em espera.
+    pub fn open_clip(&self, standby: bool) -> Result<(Clip, Receiver<clip::Event>)> {
+        let mut slot = clip::lock(&self.inner.clip);
+        if slot.open.is_some() || self.inner.stop.load(SeqCst) {
+            bail!("a área de transferência já está aberta ou o app está saindo");
+        }
+        match Clip::open(self.clone(), standby) {
+            Ok((c, rx)) => {
+                slot.open = Some(c.clone());
+                slot.error = None;
+                Ok((c, rx))
+            }
+            Err(e) => {
+                slot.error = Some(format!("{e:#}"));
+                Err(e)
+            }
+        }
+    }
+    pub fn clip(&self) -> Option<Clip> {
+        clip::lock(&self.inner.clip).open.clone()
+    }
+    pub fn clip_status(&self) -> clip::Status {
+        let slot = clip::lock(&self.inner.clip);
+        match &slot.open {
+            Some(c) => c.status(),
+            None => clip::Status {
+                state: if slot.error.is_some() { "error" } else { "off" },
+                error: slot.error.clone(),
+                warning: None,
+            },
+        }
+    }
+    /// Fecha os canais e o histórico; `open_clip` abre de novo.
+    pub fn close_clip(&self) {
+        let c = clip::lock(&self.inner.clip).open.take();
+        if let Some(c) = c {
+            c.close();
+        }
+    }
+
     pub fn unpair(&self, id: &str) -> Result<()> {
+        if let Some(c) = self.clip() {
+            c.peer_removed(id);
+        }
         self.inner.store.remove_peer(id)?;
         self.cancel_pulls(|peer, _| peer == id);
         self.emit(Event::Peers);
@@ -740,14 +800,23 @@ impl Engine {
     fn finish_pair(&self, res: Result<Option<pairing::Paired>>) {
         match res {
             Ok(Some(p)) => {
+                let id = hex::encode(p.id);
+                let clip = self.clip();
+                // Par refeito de um aparelho que estava desligado: continua desligado.
+                let keep_off = clip.as_ref().is_some_and(|c| {
+                    self.inner.store.peer(&id).is_some() && !c.device_on(&id)
+                });
                 let _ = self.inner.store.add_peer(Peer {
-                    id: hex::encode(p.id),
+                    id: id.clone(),
                     name: p.name.clone(),
                     pubkey: hex::encode(&p.public),
                     paired_at: now_ms(),
                     auto_accept: None,
                     can_browse: false,
                 });
+                if let Some(c) = clip {
+                    c.peer_paired(&id, keep_off);
+                }
                 self.emit(Event::PairDone {
                     ok: true,
                     peer_name: p.name,
@@ -1140,6 +1209,17 @@ impl Engine {
                     m @ (Msg::Roots | Msg::List { .. } | Msg::Pull { .. }) => {
                         self.serve_browse(&peer_id, m, r, w, ctl)
                     }
+                    Msg::Clip { code } => {
+                        let clip = self.clip().ok_or_else(|| {
+                            anyhow!("área de transferência fechada neste aparelho")
+                        })?;
+                        let ch = clip.accept(&peer_id, &code, r, w, ctl)?;
+                        // Canal duradouro (um por aparelho): não conta no teto de conexões.
+                        self.inner.conns.fetch_sub(1, SeqCst);
+                        ch.run();
+                        self.inner.conns.fetch_add(1, SeqCst);
+                        Ok(())
+                    }
                     _ => bail!("mensagem inicial inesperada"),
                 }
             }
@@ -1385,6 +1465,7 @@ impl Engine {
 
     pub fn shutdown(&self) {
         self.inner.stop.store(true, SeqCst);
+        self.close_clip();
         if let Some(d) = self.inner.disc.lock().unwrap().take() {
             d.stop();
         }
