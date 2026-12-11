@@ -61,7 +61,7 @@ class Notifier(private val ctx: Context) {
                 on == 0 -> "Nenhum aparelho online"
                 on == 1 -> "1 aparelho online"
                 else -> "$on aparelhos online"
-            }
+            } + clipNote(s)
         }
         val b = builder(CH_SERVICE)
             .setContentTitle(title)
@@ -70,6 +70,15 @@ class Notifier(private val ctx: Context) {
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setContentIntent(openApp(if (q != null) 1 else 0))
+            .addAction(
+                Notification.Action.Builder(
+                    null, "Enviar copiado",
+                    PendingIntent.getActivity(
+                        ctx, 3, Intent(ctx, SendClipboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                        flags(),
+                    ),
+                ).build(),
+            )
             .addAction(
                 Notification.Action.Builder(
                     null, "Parar",
@@ -81,11 +90,18 @@ class Notifier(private val ctx: Context) {
         return b.build()
     }
 
+    /** Complemento do texto quando a área de transferência não está normal (pausada ou com erro). */
+    private fun clipNote(s: Snapshot?): String = when (s?.clip?.status?.state) {
+        "paused" -> " · área de transferência em pausa"
+        "error" -> " · área de transferência com erro"
+        else -> ""
+    }
+
     /** Atualiza a notificação fixa (só com o serviço em primeiro plano e só quando o texto muda). */
     fun updateService(s: Snapshot) {
         if (!NodeService.active) return
         val q = queueSummary(s.transfers)
-        val key = "${q?.title}|${q?.text}|${q?.percent}|${s.error}|${s.starting}|${s.peers.count { it.online }}"
+        val key = "${q?.title}|${q?.text}|${q?.percent}|${s.error}|${s.starting}|${s.peers.count { it.online }}|${clipNote(s)}"
         if (key == lastService) return
         lastService = key
         nm.notify(ID_SERVICE, serviceNotification(s))

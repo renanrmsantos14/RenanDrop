@@ -74,6 +74,7 @@ jobs:
           script: |
             bash scripts/android-smoke.sh
             bash scripts/android-prints.sh
+            cd android && ./gradlew --no-daemon :app:connectedDebugAndroidTest
       - if: always()
         uses: actions/upload-artifact@v4
         with:

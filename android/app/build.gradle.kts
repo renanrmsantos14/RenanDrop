@@ -30,6 +30,7 @@ android {
         versionCode = vMajor * 1_000_000 + vMinor * 1_000 + vPatch + 1
         versionName = appVersion
         buildConfigField("String", "BUILT_AT", "\"$appBuilt\"")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures { buildConfig = true }
@@ -78,4 +79,9 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation(kotlin("test-junit"))
+
+    // Teste do SQLite da área de transferência, no emulador (workflow android-smoke).
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("junit:junit:4.13.2")
 }

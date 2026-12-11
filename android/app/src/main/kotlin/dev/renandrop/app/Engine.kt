@@ -16,11 +16,20 @@ import dev.renandrop.protocol.RemoteRoot
 import dev.renandrop.protocol.Route
 import dev.renandrop.protocol.TransferInfo
 import dev.renandrop.protocol.TransferState
+import dev.renandrop.protocol.clip.Clip
+import dev.renandrop.protocol.clip.ClipEvent
+import dev.renandrop.protocol.clip.ClipItem
+import dev.renandrop.protocol.clip.DeviceView
+import dev.renandrop.protocol.clip.LocalCopy
+import dev.renandrop.protocol.clip.Payload
+import dev.renandrop.protocol.clip.Status
+import dev.renandrop.protocol.clip.Settings as ClipSettings
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Aparelho na tela: pareado, ou encontrado e ainda não pareado. */
 data class PeerRow(
@@ -38,6 +47,19 @@ data class PeerRow(
 data class PairPromptView(val reqId: String, val peerName: String, val code: String, val outgoing: Boolean)
 
 data class OfferView(val tid: String, val peerId: String, val peerName: String, val files: Int, val total: Long, val summary: String)
+
+/**
+ * Estado da área de transferência para a tela. `revision` sobe a cada mudança no histórico: ao mudar, a tela
+ * pede a lista de novo com [Engine.clipHistory] (o histórico não viaja no [Snapshot]).
+ */
+data class ClipView(val status: Status, val settings: ClipSettings, val devices: List<DeviceView>, val revision: Int) {
+    val paused: Boolean get() = settings.paused
+    val active: Boolean get() = status.state == "active"
+
+    companion object {
+        val EMPTY = ClipView(Status("off"), ClipSettings(), emptyList(), 0)
+    }
+}
 
 /** Foto do estado para a interface; sempre publicada na thread principal. */
 private val MOVING = setOf(TransferState.CONNECTING, TransferState.WAITING, TransferState.SENDING, TransferState.RECEIVING)
@@ -57,6 +79,7 @@ data class Snapshot(
     val tailscale: TailscaleStatus,
     /** Porta em que o nó escuta de fato (pode ser uma das seguintes à padrão se ela estava ocupada). */
     val port: Int = DEFAULT_PORT,
+    val clip: ClipView = ClipView.EMPTY,
 ) {
     val anyOnline: Boolean get() = peers.any { it.online }
     val active: Int get() = transfers.count { !it.finished }
@@ -106,6 +129,14 @@ class Engine(private val app: Context) {
     private var cpuLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
+    // Área de transferência: o histórico (SQLite) vive tanto quanto o app; o canal abre e fecha com o nó.
+    private var clipStore: SqliteClipStore? = null
+    private var clipFail: String? = null
+    private val clipRev = AtomicInteger()
+
+    @Volatile
+    private var clipView = ClipView.EMPTY
+
     @Volatile
     var snapshot: Snapshot = buildSnapshot()
         private set
@@ -136,6 +167,7 @@ class Engine(private val app: Context) {
             val cfg = NodeConfig(settings.deviceName, File(app.filesDir, "recv"), lanes = settings.lanes, autoAccept = settings.autoAccept)
             val n = Node.start(KeystoreStore(dir), cfg) { onEvent(it) }
             synchronized(lock) { node = n }
+            openClip(n)
             val d = Discovery(app, n, ::onFound, ::onLost, ::onNetwork)
             discovery = d
             d.start()
@@ -168,6 +200,7 @@ class Engine(private val app: Context) {
         } catch (_: Exception) {
         }
         notifier.cancelPair()
+        refreshClip()
         publishSoon()
     }
 
@@ -183,6 +216,7 @@ class Engine(private val app: Context) {
             is NodeEvent.PairDone -> {
                 synchronized(lock) { pair = null }
                 notifier.cancelPair()
+                io.execute { refreshClip() }
                 if (e.ok) {
                     notice("Pareado com ${e.peerName}")
                     io.execute { verifyAll() }
@@ -196,7 +230,7 @@ class Engine(private val app: Context) {
                 notifier.offer(v)
             }
             is NodeEvent.Transfer -> onTransfer(e.info)
-            NodeEvent.PeersChanged -> {}
+            NodeEvent.PeersChanged -> io.execute { refreshClip(); publishSoon() }
         }
         publishSoon()
     }
@@ -253,6 +287,7 @@ class Engine(private val app: Context) {
 
     private fun onFound(f: Found) {
         synchronized(lock) { found[f.id] = f }
+        synchronized(lock) { node }?.clip?.peerSeen(f.id)
         io.execute { verify(f.id) }
     }
 
@@ -268,7 +303,21 @@ class Engine(private val app: Context) {
         io.execute {
             refreshTailscale()
             verifyAll()
+            applyNetwork()
         }
+        // No callback de "perdeu a rede" o sistema ainda pode listar a antiga como ativa: confere de novo logo depois.
+        main.postDelayed({ io.execute { applyNetwork() } }, 1600)
+    }
+
+    private fun hasNetwork(): Boolean = try {
+        cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } != null
+    } catch (_: Exception) {
+        true
+    }
+
+    /** Avisa o motor da área de transferência: sem rede os canais fecham e nada é tentado. */
+    private fun applyNetwork() {
+        synchronized(lock) { node }?.clip?.setNetwork(hasNetwork())
     }
 
     private fun startVerifier() {
@@ -548,6 +597,179 @@ class Engine(private val app: Context) {
         publishSoon()
     }
 
+    // ───────────── Área de transferência ─────────────
+
+    /** Abre o canal (SQLite + motor). Falha aqui não derruba o envio de arquivos: o erro vai para [ClipView.status]. */
+    private fun openClip(n: Node) {
+        try {
+            val profile = File(app.noBackupFilesDir, "renandrop").apply { mkdirs() }
+            val store = clipStore ?: SqliteClipStore(app, File(profile, "clip")).also { clipStore = it }
+            clipFail = null
+            n.openClip(profile, store) { onClipEvent(it) }
+            applyNetwork()
+        } catch (e: Exception) {
+            clipFail = e.message ?: e.javaClass.simpleName
+        }
+        refreshClip()
+    }
+
+    private fun onClipEvent(e: ClipEvent) {
+        when (e) {
+            ClipEvent.History -> {
+                clipRev.incrementAndGet()
+                io.execute { refreshClip(); publishSoon() }
+            }
+            ClipEvent.State -> io.execute { refreshClip(); publishSoon() }
+            // Recebido ao vivo: vai para a área de transferência do sistema. O motor já marcou o item como
+            // aplicado aqui, então um envio manual logo depois não o devolve (sem eco).
+            is ClipEvent.Apply -> try {
+                ClipSystem.set(app, ClipSystem.build(app, e.id, e.payload))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun refreshClip() {
+        val n = synchronized(lock) { node }
+        val c = n?.clip
+        val st = if (clipFail != null) Status("error", clipFail) else n?.clipStatus() ?: Status("off")
+        clipView = try {
+            ClipView(st, c?.settings() ?: ClipSettings(), c?.devices().orEmpty(), clipRev.get())
+        } catch (_: Exception) {
+            ClipView(st, ClipSettings(), emptyList(), clipRev.get())
+        }
+    }
+
+    private fun clip(): Clip? = synchronized(lock) { node }?.clip
+
+    private fun <T> clipTask(default: T, cb: (T) -> Unit, f: (Clip) -> T) = probes.execute {
+        val r = try {
+            clip()?.let(f) ?: default
+        } catch (_: Exception) {
+            default
+        }
+        main.post { cb(r) }
+    }
+
+    /** Histórico (fixados primeiro, depois do mais novo). `kind`: text, image, file ou `null`. Resposta na thread principal. */
+    fun clipHistory(query: String = "", kind: String? = null, limit: Int = 200, cb: (List<ClipItem>) -> Unit) = probes.execute {
+        val r = try {
+            clip()?.history(query, kind, limit) ?: clipStore?.history(query, kind, limit).orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        main.post { cb(r) }
+    }
+
+    /** Põe o item na área de transferência do sistema e o sobe ao topo (vai aos aparelhos ligados). `cb(false)` = sumiu. */
+    fun clipCopy(id: String, cb: (Boolean) -> Unit = {}) = probes.execute {
+        val c = clip()
+        val data = try {
+            c?.payload(id)?.let { ClipSystem.build(app, id, it) }
+        } catch (_: Exception) {
+            null
+        }
+        if (c != null && data != null) {
+            c.markApplied(id)
+            ClipSystem.set(app, data)
+            try {
+                c.touch(id)
+            } catch (_: Exception) {
+            }
+        }
+        main.post { cb(data != null) }
+    }
+
+    fun clipPin(id: String, pinned: Boolean) = probes.execute {
+        try {
+            clip()?.pin(id, pinned)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun clipDelete(id: String) = probes.execute {
+        try {
+            clip()?.delete(id)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Apaga o que não está fixado; devolve quantos. */
+    fun clipClear(cb: (Int) -> Unit = {}) = clipTask(0, cb) { it.clear() }
+
+    /** Liga ou desliga a área de transferência com um aparelho pareado. `cb(null)` = deu certo, senão o motivo. */
+    fun clipSetDevice(id: String, on: Boolean, cb: (String?) -> Unit = {}) = probes.execute {
+        val c = clip()
+        val err = if (c == null) CLIP_CLOSED else try {
+            c.setDevice(id, on)
+            null
+        } catch (e: Exception) {
+            e.message ?: "Não foi possível alterar"
+        }
+        io.execute { refreshClip(); publishSoon() }
+        main.post { cb(err) }
+    }
+
+    fun clipSetPaused(paused: Boolean, cb: (String?) -> Unit = {}) = clipUpdateSettings({ it.copy(paused = paused) }, cb)
+
+    /** Ajustes (retenção, imagens, arquivos, tetos). `cb(null)` = gravou, senão o motivo. */
+    fun clipUpdateSettings(f: (ClipSettings) -> ClipSettings, cb: (String?) -> Unit = {}) = probes.execute {
+        val c = clip()
+        val err = if (c == null) CLIP_CLOSED else try {
+            c.updateSettings(f)
+            null
+        } catch (e: Exception) {
+            e.message ?: "Não foi possível gravar os ajustes"
+        }
+        io.execute { refreshClip(); publishSoon() }
+        main.post { cb(err) }
+    }
+
+    /** Tenta abrir a área de transferência de novo (depois de um erro). */
+    fun clipRetry() = io.execute {
+        val n = synchronized(lock) { node } ?: return@execute
+        if (n.clip == null) openClip(n)
+        publishSoon()
+    }
+
+    /** Espera o canal abrir (liga o nó se preciso). `null` = não abriu no prazo. Bloqueia: fora da thread principal. */
+    fun awaitClip(timeoutMs: Long): Clip? {
+        if (synchronized(lock) { node } == null) {
+            io.execute { if (synchronized(lock) { node } == null) startNode() }
+        }
+        val end = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            clip()?.let { return it }
+            if (System.currentTimeMillis() >= end || ((clipFail != null || error != null) && !starting)) return null
+            try {
+                Thread.sleep(100)
+            } catch (_: InterruptedException) {
+                return null
+            }
+        }
+    }
+
+    /** Teto de uma imagem ou arquivo, para quem lê o conteúdo antes de enviar. */
+    fun clipMaxBytes(): Int = (clip()?.settings() ?: ClipSettings()).maxBlob
+
+    /**
+     * Guarda e envia o que foi copiado neste aparelho (bloco, notificação, compartilhar). Espera até 4 s por uma
+     * conexão se o serviço acabou de subir. Bloqueia: fora da thread principal.
+     */
+    fun sendCopies(copies: List<LocalCopy>, errors: List<String>): ClipSendResult {
+        val c = awaitClip(6_000)
+            ?: return ClipSendResult(ClipOutcome.ERROR, "Área de transferência indisponível", clipView.status.error ?: "Ainda iniciando. Tente de novo.")
+        val ids = copies.mapNotNull { c.localCopy(it) }
+        fun connected() = c.devices().count { it.connected }
+        fun enabled() = c.devices().count { it.on }
+        if (ids.isNotEmpty() && connected() == 0 && enabled() > 0) {
+            val end = System.currentTimeMillis() + 4_000
+            while (connected() == 0 && System.currentTimeMillis() < end) Thread.sleep(150)
+            if (connected() > 0) ids.forEach { c.touch(it) }
+        }
+        return sendOutcome(ids.size, connected(), enabled(), c.settings().paused, errors.firstOrNull())
+    }
+
     // ───────────── Publicação ─────────────
 
     fun addListener(l: (Snapshot) -> Unit) {
@@ -596,6 +818,7 @@ class Engine(private val app: Context) {
                 running = n != null, starting = starting, error = error, settings = settings,
                 folder = folderLabel(rt, settings.recvTreeName), peers = peers, nearby = nearby, transfers = transfers,
                 history = history.all(), pair = pair, offers = offers.values.toList(), tailscale = tailscale, port = n?.port ?: DEFAULT_PORT,
+                clip = clipView,
             )
         }
     }
@@ -621,6 +844,7 @@ class Engine(private val app: Context) {
     }
 
     private companion object {
+        const val CLIP_CLOSED = "A área de transferência não está aberta"
         const val VERIFY_EVERY = 30_000L
         const val ONLINE_MS = 75_000L
     }
