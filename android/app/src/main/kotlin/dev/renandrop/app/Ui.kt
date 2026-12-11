@@ -220,7 +220,10 @@ class Ui(val ctx: Context, val p: Palette) {
 
     /** Versão discreta no canto: não captura toque nem foco e não cobre o conteúdo (as telas deixam margem embaixo). */
     fun versionBadge(insets: Rect, gravity: Int = Gravity.BOTTOM or Gravity.END): TextView = text(Format.buildLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILT_AT), 10f, p.muted).apply {
-        alpha = 0.7f
+        // Fundo da cor da página: ao rolar, o rótulo não se mistura com os botões dos cartões que passam por baixo.
+        alpha = 0.9f
+        background = shape(p.bg, 8f)
+        setPadding(dp(6), dp(2), dp(6), dp(2))
         isClickable = false
         isFocusable = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO

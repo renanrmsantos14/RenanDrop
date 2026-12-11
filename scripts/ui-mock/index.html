@@ -35,10 +35,21 @@
       <p>Abra o RenanDrop no outro aparelho, na mesma rede Wi‑Fi.</p>
       <button class="btn" id="btn-empty-add" type="button">Adicionar por nome ou IP</button>
     </section>
-    <div id="recent-box" hidden>
-      <div class="section-title"><span>Recentes</span><button class="link" id="clear-recent">Limpar</button></div>
-      <section id="recent" aria-label="Recentes"></section>
-    </div>
+    <section class="feed" id="feed" aria-label="Lista única">
+      <div class="feed-bar">
+        <div class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+          <input class="input" id="q" type="search" placeholder="Buscar texto, nome ou o que está nas imagens" aria-label="Buscar" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="feed-tools">
+          <div class="pills" role="group" aria-label="Filtro" id="filters"></div>
+          <button class="btn small" id="btn-pause" type="button" aria-pressed="false"></button>
+          <button class="link" id="clear-recent" type="button">Limpar</button>
+        </div>
+      </div>
+      <div id="notices"></div>
+      <div id="recent" aria-label="Copiados e arquivos" aria-live="polite"></div>
+    </section>
   </main>
 </div>
 <div class="overlay" id="overlay" hidden></div>

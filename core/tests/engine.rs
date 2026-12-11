@@ -91,8 +91,8 @@ fn pair(a: &Node, b: &Node) {
     let cb = wait(&b.rx, 15, pick);
     assert_eq!(ca.1, cb.1, "o código curto deve ser o mesmo nos dois lados");
     assert_eq!(ca.1.len(), 6);
-    a.eng.confirm_pair(&ca.0, true);
-    b.eng.confirm_pair(&cb.0, true);
+    a.eng.confirm_pair(&ca.0, true, true);
+    b.eng.confirm_pair(&cb.0, true, true);
     for n in [a, b] {
         wait(&n.rx, 15, |e| {
             if let Event::PairDone { ok, error, .. } = e {
@@ -227,8 +227,8 @@ fn adiciona_aparelho_por_endereco_e_pareia_pela_rota() {
             None
         }
     });
-    a.eng.confirm_pair(&ca, true);
-    b.eng.confirm_pair(&cb, true);
+    a.eng.confirm_pair(&ca, true, true);
+    b.eng.confirm_pair(&cb, true, true);
     wait(&a.rx, 15, |e| {
         if let Event::PairDone { ok: true, .. } = e {
             Some(())

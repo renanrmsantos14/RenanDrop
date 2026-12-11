@@ -14,7 +14,6 @@ const TAILSCALE = {
   disconnected: "Tailscale desconectado: só a rede local por enquanto.",
   off: "Tailscale desligado nas configurações.",
 };
-const HISTORY_SHOWN = 30; // acima disso o histórico mostra "Mostrar tudo (N)"
 
 const S = {
   snap: null,
@@ -22,7 +21,6 @@ const S = {
   targets: new Set(),
   menu: null, // { id, x, y, alignRight } do aparelho; ou { kind: "send", x, y, alignRight }
   dropId: null, // cartão sob o arraste (sobrevive ao redesenho da grade)
-  showAll: false, // histórico completo em Recentes
   drawer: null, // { draft, saving }
   modals: [], // { key, node, onOutside }
 };
@@ -90,6 +88,9 @@ async function load() {
   markUpdate();
   showVersion(snap.version);
   renderAll();
+  renderFilters();
+  fetchClipState();
+  fetchClip();
   // Itens entregues na abertura primeiro; o pedido de pareamento pendente fica por cima.
   await pullStaged();
   for (const ev of snap.pending) openPrompt(ev);
@@ -103,6 +104,7 @@ async function refreshPeers() {
   if (!s || !S.snap) return;
   S.snap.peers = s.peers;
   S.snap.tailscale = s.tailscale;
+  fetchClipState();
   raf(renderPeers);
   raf(renderSend);
   raf(drawMenu);
@@ -134,12 +136,15 @@ listen("rd", ({ payload: ev }) => {
       break;
     }
     case "settings": refreshHistory(); break;
+    case "clip_ocr": CLIP.reading = ev.id; fetchClip(); break;
+    case "clip_history": fetchClip(); break;
+    case "clip_state": fetchClipState(); break;
     case "update": S.snap.update = ev.update; markUpdate(); if (S.drawer) drawDrawer(); break;
     case "pair_prompt": case "offer": openPrompt(ev); break;
     case "pair_done":
       closeModal("pair");
       toast(ev.ok ? `Pareado com ${ev.peer_name}` : `Pareamento não concluído${ev.error ? `: ${ev.error}` : ""}`, !ev.ok);
-      refreshPeers();
+      refreshPeers().then(() => { if (ev.ok) fetchClipState(); });
       break;
     case "notice": toast(ev.message); break;
     case "drag": onDrag(ev); break;
@@ -247,11 +252,31 @@ function peerCard(p) {
     h("div", { class: "avatar" }, icon("laptop")),
     h("div", { class: "name", text: p.name }),
     h("div", { class: "state" }, h("span", { class: "dot" + (p.online ? " on" : "") }), h("span", { text: peerState(p) })),
+    p.paired ? clipSwitch(p) : null,
     !p.paired ? h("button", { class: "btn small primary go-btn", text: "Parear", disabled: !p.online, onclick: (e) => { e.stopPropagation(); call("pair", { peerId: p.id }); } }) : null,
     h("button", {
       class: "icon-btn more", "aria-label": `Mais opções de ${p.name}`, "aria-haspopup": "menu", "aria-expanded": String(open),
       onclick: (e) => { e.stopPropagation(); if (S.menu?.id === p.id) closeMenu(); else { const r = e.currentTarget.getBoundingClientRect(); openMenu(p, r.right, r.bottom + 4, true); } },
     }, icon("more")));
+}
+
+/** Interruptor "área de transferência" do aparelho: valem os dois lados; desligar derruba o canal na hora. */
+function clipSwitch(p) {
+  const dev = CLIP.state?.devices?.find((d) => d.id === p.id);
+  const st = CLIP.state?.state;
+  const usable = !!dev && clipOn();
+  const on = !!dev?.on;
+  const note = !CLIP.state ? "" : !usable ? "Indisponível" : st === "paused" ? "Pausada" : on ? (dev.connected ? "Ligada" : "Ligada, sem conexão") : "Desligada";
+  return h("button", {
+    class: "clip-sw", type: "button", role: "switch", "aria-checked": String(on), disabled: !usable,
+    "aria-label": `Área de transferência com ${p.name}: ${note || "carregando"}`, title: note ? `Área de transferência: ${note.toLowerCase()}` : "",
+    onclick: async (e) => {
+      e.stopPropagation();
+      dev.on = !on; renderPeers();
+      await call("clip_device", { id: p.id, on: !on });
+      fetchClipState();
+    },
+  }, h("span", { text: "Área de transferência" }), h("span", { class: "tog", "aria-hidden": "true" }));
 }
 
 function addCard() {
@@ -383,18 +408,143 @@ async function setAuto(p, value) {
   refreshPeers();
 }
 
-/* ---------- Recentes ---------- */
-$("clear-recent").addEventListener("click", () => {
-  const go = async () => {
-    closeModal("clear");
-    await call("clear_finished"); await call("clear_history");
-    S.snap.transfers = S.snap.transfers.filter((t) => !t.finished); S.snap.history = []; S.showAll = false; renderRecent();
-  };
-  openModal("clear",
-    modal("Limpar o histórico e as transferências concluídas?", h("p", { text: "Os arquivos já recebidos continuam na pasta de recebimento; só a lista some." }),
-      [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("clear") }), h("button", { class: "btn danger", text: "Limpar", onclick: go })]),
-    () => closeModal("clear"));
-});
+/* ---------- Lista única: copiados + arquivos ---------- */
+const PAGE = 50, MAX_CLIP = 500;
+const FILTERS = [["all", "Tudo"], ["copied", "Copiados"], ["files", "Arquivos"]];
+const CLIP = { state: null, items: [], filter: "all", q: "", limit: PAGE, shown: PAGE, loading: true, error: null, seq: 0, reading: null, thumbs: new Map(), thumbBusy: new Set() };
+ICONS.copy = '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/>';
+ICONS.pin = '<path d="M9 4h6l-1 6 3 3v1.5H7V13l3-3z"/><path d="M12 14.5V21"/>';
+ICONS.trash = '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/>';
+ICONS.text = '<path d="M5 6h14M12 6v13M9 19h6"/>';
+ICONS.file = '<path d="M7 3h7l5 5v11.5A1.5 1.5 0 0 1 17.5 21h-10A1.5 1.5 0 0 1 6 19.5v-15A1.5 1.5 0 0 1 7.5 3z"/><path d="M14 3v5h5"/>';
+ICONS.image = '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10.5" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/>';
+ICONS.search = '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>';
+ICONS.alert = '<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5v.01"/>';
+
+const fold = (s) => String(s || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const clipOn = () => !["off", "error"].includes(CLIP.state?.state);
+
+async function fetchClipState() {
+  try { CLIP.state = await invoke("clip_state"); } catch (e) { CLIP.state = { state: "error", error: String(e), devices: [] }; }
+  trackLegacy();
+  raf(renderPeers); raf(renderRecent);
+}
+async function fetchClip() {
+  const seq = ++CLIP.seq;
+  try {
+    const items = await invoke("clip_history", { query: CLIP.q, kind: CLIP.filter === "files" ? "file" : "", limit: CLIP.limit });
+    if (seq !== CLIP.seq) return;
+    CLIP.items = items || [];
+    CLIP.error = null;
+  } catch (e) {
+    if (seq !== CLIP.seq) return;
+    CLIP.error = String(e);
+  }
+  CLIP.loading = false;
+  raf(renderRecent);
+}
+const retryClip = async () => {
+  if (clipOn()) { CLIP.loading = true; CLIP.error = null; renderRecent(); return fetchClip(); }
+  await call("clip_retry");
+  await fetchClipState();
+  fetchClip();
+};
+
+const isToday = (ms) => { const f = (d) => new Intl.DateTimeFormat("pt-BR", { timeZone: SP, dateStyle: "short" }).format(d); return f(new Date(ms)) === f(new Date()); };
+const fmtWhen = (ms) => (isToday(ms) ? new Intl.DateTimeFormat("pt-BR", { timeZone: SP, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms)) : fmtShort(ms));
+const originName = (o) => (!o || o === S.snap.id ? "Este aparelho" : S.snap.peers.find((p) => p.id === o)?.name || (/^[0-9a-f]{16,}$/i.test(o) ? "Outro aparelho" : o));
+
+/** Linhas em ordem: transferências em andamento, fixados, depois por hora. */
+function buildRows() {
+  const f = CLIP.filter, q = fold(CLIP.q.trim());
+  const live = [...S.snap.transfers].filter((t) => !t.finished || (t.dir === "send" && t.state !== "done" && !t.id.startsWith("p")))
+    .sort((a, b) => Number(a.finished) - Number(b.finished) || b.started - a.started);
+  const twin = (e) => live.some((t) => t.finished && t.dir === e.dir && t.peer_name === e.peer && t.summary === e.summary && t.state === e.status);
+  const hit = (...v) => !q || fold(v.join(" ")).includes(q);
+  const rows = [];
+  if (f !== "copied") {
+    for (const t of live) if (hit(t.summary, t.peer_name)) rows.push({ k: "t", t, ts: t.started, top: 2 });
+    for (const e of S.snap.history) if (!twin(e) && hit(e.summary, e.peer)) rows.push({ k: "h", e, ts: e.ts, top: 0 });
+  }
+  for (const it of CLIP.items) rows.push({ k: "c", it, ts: it.ts, top: it.pinned ? 1 : 0 });
+  return rows.sort((a, b) => b.top - a.top || b.ts - a.ts);
+}
+
+const tile = (name, extra) => h("div", { class: "tile" + (extra ? " " + extra : "") }, icon(name));
+function thumbTile(it) {
+  const t = h("div", { class: "tile img", "data-thumb": it.id }, icon("image"));
+  const url = CLIP.thumbs.get(it.id);
+  if (url) { const i = h("img", { alt: "", src: url, loading: "lazy" }); t.replaceChildren(i); }
+  else thumbObserver?.observe(t);
+  return t;
+}
+const thumbObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((es) => {
+  for (const e of es) {
+    if (!e.isIntersecting) continue;
+    thumbObserver.unobserve(e.target);
+    const id = e.target.dataset.thumb;
+    if (!id || CLIP.thumbs.has(id) || CLIP.thumbBusy.has(id)) continue;
+    CLIP.thumbBusy.add(id);
+    invoke("clip_thumb", { id }).then((u) => {
+      CLIP.thumbBusy.delete(id);
+      if (!u) return;
+      CLIP.thumbs.set(id, u);
+      const node = document.querySelector(`[data-thumb="${CSS.escape(id)}"]`);
+      if (node) node.replaceChildren(h("img", { alt: "", src: u }));
+    }).catch(() => CLIP.thumbBusy.delete(id));
+  }
+}, { root: null, rootMargin: "200px" }) : null;
+
+/** Trecho do texto lido na imagem em volta do termo buscado. */
+function ocrSnippet(it) {
+  const q = fold(CLIP.q.trim());
+  if (!q || !it.ocr) return "";
+  const flat = it.ocr.replace(/\s+/g, " ");
+  const i = fold(flat).indexOf(q);
+  if (i < 0) return "";
+  const a = Math.max(0, i - 30);
+  return (a ? "…" : "") + flat.slice(a, i + q.length + 50).trim() + (flat.length > i + q.length + 50 ? "…" : "");
+}
+
+/** Situação da leitura do texto de uma imagem, enquanto não termina. */
+function ocrStatus(it) {
+  const o = CLIP.state?.ocr;
+  if (it.kind !== "image" || it.ocr != null || !o?.enabled || !o.available) return "";
+  return CLIP.reading === it.id ? "Lendo o texto…" : "Na fila para ler o texto";
+}
+async function copyItem(id) {
+  if ((await call("clip_copy", { id })) !== undefined) toast("Copiado");
+  fetchClip();
+}
+async function deleteItem(id) {
+  CLIP.items = CLIP.items.filter((x) => x.id !== id);
+  renderRecent();
+  await call("clip_delete", { id });
+  fetchClip();
+}
+const clipRows = () => [...$("recent").querySelectorAll(".item.clip")];
+
+function clipRow(it) {
+  const kindIcon = it.kind === "file" ? "file" : "text";
+  const title = it.kind === "text" ? (it.text || "").replace(/\s+/g, " ").trim().slice(0, 240) || "(vazio)" : it.kind === "image" ? (it.name || "Imagem") : (it.name || "Arquivo");
+  const bits = [originName(it.origin), fmtWhen(it.ts)];
+  if (it.kind !== "text" && it.size) bits.push(fmtBytes(it.size));
+  const reading = ocrStatus(it);
+  if (reading) bits.push(reading);
+  const snip = it.kind === "image" ? ocrSnippet(it) : "";
+  const act = (name, label, fn, on) => h("button", { class: "icon-btn" + (on ? " on" : ""), "aria-label": label, title: label, "aria-pressed": on == null ? null : String(on), onclick: fn }, icon(name));
+  return h("div", { class: "item clip" + (it.pinned ? " pinned" : ""), "data-id": it.id, tabindex: "-1", role: "group", "aria-label": `${title.slice(0, 80)}. Enter copia, Delete apaga` },
+    it.kind === "image" ? thumbTile(it) : tile(kindIcon),
+    h("div", { class: "grow" },
+      h("div", { class: "title" + (it.kind === "text" ? " clamp" : ""), text: title }),
+      snip ? h("div", { class: "ocr", text: "Texto na imagem: " + snip }) : null,
+      h("div", { class: "sub" }, h("span", { class: "sub-text", text: bits.join(" · ") }), it.pinned ? h("span", { class: "pill", text: "Fixado" }) : null)),
+    h("div", { class: "acts" },
+      act("copy", "Copiar", () => copyItem(it.id)),
+      act("pin", it.pinned ? "Desafixar" : "Fixar", async () => { await call("clip_pin", { id: it.id, pinned: !it.pinned }); fetchClip(); }, !!it.pinned),
+      act("trash", "Apagar", () => deleteItem(it.id))));
+}
+
 function recentRow(t) {
   const active = !t.finished;
   const dir = t.dir === "send" ? `Para ${t.peer_name}` : `De ${t.peer_name}`;
@@ -412,7 +562,7 @@ function recentRow(t) {
   if (t.finished && t.dir === "send" && t.state !== "done" && !t.id.startsWith("p")) btns.push(h("button", { class: "link", text: "Tentar de novo", onclick: async () => { if ((await call("retry", { id: t.id })) !== undefined) { S.snap.transfers = S.snap.transfers.filter((x) => x.id !== t.id); renderRecent(); } } }));
   if (t.finished && t.dir === "recv" && t.state === "done" && t.path) btns.push(...openBtns(t.path));
   return h("div", { class: "item", "data-id": t.id },
-    icon(t.dir === "send" ? "up" : "down"),
+    tile(t.dir === "send" ? "up" : "down", "xfer"),
     h("div", { class: "grow" },
       h("div", { class: "title", text: t.summary || "Transferência", title: t.summary }),
       active || t.error || t.state === "failed" ? h("div", { class: "bar" + (t.state === "failed" ? " bad" : ""), role: "progressbar", "aria-label": "Progresso", "aria-valuenow": String(Math.round(pct(t))), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct(t)}%` })) : null,
@@ -426,28 +576,198 @@ const openBtns = (path) => [
 ];
 function historyRow(e) {
   return h("div", { class: "item" },
-    icon(e.dir === "send" ? "up" : "down"),
+    tile(e.dir === "send" ? "up" : "down", "xfer"),
     h("div", { class: "grow" },
       h("div", { class: "title", text: e.summary, title: e.summary }),
-      h("div", { class: "sub", text: `${e.dir === "send" ? "Para" : "De"} ${e.peer} · ${e.status === "done" ? "" : (STATES[e.status] || e.status) + " · "}${fmtBytes(e.bytes)} · ${fmtShort(e.ts)}` })),
+      h("div", { class: "sub", text: `${e.dir === "send" ? "Para" : "De"} ${e.peer} · ${e.status === "done" ? "" : (STATES[e.status] || e.status) + " · "}${fmtBytes(e.bytes)} · ${fmtWhen(e.ts)}` })),
     e.dir === "recv" && e.status === "done" && e.path ? h("div", { class: "acts" }, openBtns(e.path)) : null);
 }
 
+function noticeBox(kind, text, ...btns) {
+  return h("div", { class: "notice " + kind, role: kind === "bad" ? "alert" : "status" }, icon("alert"), h("span", { class: "grow", text }), btns);
+}
+function renderNotices() {
+  const st = CLIP.state;
+  const out = [];
+  if (st) {
+    if (st.state === "error") out.push(noticeBox("bad", `A área de transferência não abriu: ${(st.error || "erro desconhecido").replace(/[.\s]+$/, "")}. O envio de arquivos segue funcionando.`, h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
+    else if (st.state === "off") out.push(noticeBox("warn", "A área de transferência está desligada.", h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
+    else if (st.state === "standby" && !st.legacy?.step) out.push(noticeBox("warn", "Em espera: o RenanClip antigo está aberto. A área de transferência volta quando ele fechar; o envio de arquivos segue normal.", st.legacy?.found ? legacyBtn() : null));
+    else if (st.state === "paused") out.push(noticeBox("warn", "Pausada: nada é copiado, enviado nem recebido. Use Retomar para voltar."));
+    const lg = st.legacy;
+    if (lg?.step) out.push(noticeBox("warn", LEGACY_STEPS[lg.step] || "Trazendo o histórico do RenanClip…", h("button", { class: "btn small", text: "Acompanhar", onclick: openLegacyProgress })));
+    else if (lg?.found && !lg.imported && ["active", "paused"].includes(st.state)) out.push(noticeBox("warn", "O RenanClip antigo está instalado neste PC. O histórico dele pode vir para cá.", legacyBtn()));
+    if (st.warning) out.push(noticeBox("warn", st.warning));
+    if (st.hotkey_warning) out.push(noticeBox("warn", `Atalho ${st.hotkey || ""} não registrado: ${st.hotkey_warning}`, h("button", { class: "btn small", text: "Mudar", onclick: openSettings })));
+  }
+  if (CLIP.error && (CLIP.items.length || S.snap.history.length || S.snap.transfers.length)) out.push(noticeBox("bad", `Não consegui carregar os itens copiados: ${CLIP.error}`, h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
+  keepFocus($("notices"), () => fill($("notices"), out));
+}
+async function togglePause() {
+  const next = CLIP.state?.state !== "paused";
+  if ((await call("clip_set_paused", { paused: next })) === undefined && clipOn()) return;
+  fetchClipState();
+}
+
+/* RenanClip antigo: trazer o histórico e encerrá-lo */
+const LEGACY_STEPS = { encerrando: "Encerrando o RenanClip…", copiando: "Copiando o histórico…", conferindo: "Conferindo a cópia…", importando: "Trazendo os itens…", inicio: "Tirando do início automático…" };
+let legacyStep = null, legacyNode = null;
+const legacyBtn = () => h("button", { class: "btn small primary", text: "Trazer histórico e encerrar o RenanClip", onclick: askLegacy });
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function askLegacy() {
+  const close = () => closeModal("legacy");
+  openModal("legacy",
+    modal("Trazer o histórico e encerrar o RenanClip?",
+      h("ol", { class: "steps" },
+        h("li", { text: "O RenanClip é encerrado, se estiver aberto." }),
+        h("li", { text: "Textos, imagens, arquivos e fixados são copiados para cá. O histórico original não muda, e nada do que vem é enviado a outros aparelhos." }),
+        h("li", { text: "O RenanClip deixa de abrir com o sistema. Dá para desfazer nas Configurações." }),
+        h("li", { text: "Se algo falhar, nada entra aqui e o RenanClip é reaberto." })),
+      [h("button", { class: "btn", text: "Cancelar", onclick: close }), h("button", { class: "btn primary", text: "Trazer e encerrar", onclick: startLegacy })]),
+    close);
+}
+async function startLegacy() {
+  closeModal("legacy");
+  if ((await call("clip_legacy_import")) === undefined) return;
+  // Pode ter acabado antes desta leitura: o resultado aparece do mesmo jeito.
+  legacyStep = legacyStep || "encerrando";
+  await fetchClipState();
+  if (CLIP.state?.legacy?.step) openLegacyProgress();
+}
+function openLegacyProgress() {
+  const steps = Object.keys(LEGACY_STEPS);
+  const text = h("p", { role: "status" });
+  const fillBar = h("i");
+  const close = () => { legacyNode = null; closeModal("legacy"); };
+  legacyNode = { update: (s) => { text.textContent = LEGACY_STEPS[s] || ""; fillBar.style.width = `${((steps.indexOf(s) + 1) / steps.length) * 90}%`; } };
+  legacyNode.update(CLIP.state?.legacy?.step);
+  openModal("legacy", modal("Trazendo o histórico do RenanClip",
+    h("div", {}, text, h("div", { class: "bar" }, fillBar), h("p", { class: "hint", text: "Pode fechar esta janela: o trabalho continua." })),
+    [h("button", { class: "btn", text: "Fechar", onclick: close })]), close);
+}
+/** Chamado a cada leitura do estado: acompanha o andamento e mostra o resultado uma vez. */
+function trackLegacy() {
+  const lg = CLIP.state?.legacy;
+  if (!lg) return;
+  const was = legacyStep;
+  legacyStep = lg.step;
+  if (lg.step) { legacyNode?.update(lg.step); return; }
+  if (!was) return;
+  legacyNode = null;
+  if (lg.error) showLegacyError(lg.error);
+  else if (lg.result) { fetchClip(); showLegacyResult(lg); }
+}
+function showLegacyResult(lg) {
+  const r = lg.result, close = () => closeModal("legacy");
+  const parts = [count(r.trazidos, "item veio", "itens vieram"), count(r.fixados, "fixado", "fixados")];
+  if (r.existentes) parts.push(count(r.existentes, "já estava aqui ou já tinha vindo", "já estavam aqui ou já tinham vindo"));
+  openModal("legacy", modal("Histórico do RenanClip trazido",
+    h("div", {}, h("p", { text: `${parts.join(", ")}.` }),
+      lg.warning ? noticeBox("warn", lg.warning) : h("p", { class: "hint", text: "O RenanClip foi encerrado e não abre mais com o sistema. O histórico original continua no lugar." })),
+    [lg.can_undo ? h("button", { class: "btn", text: "Voltar ao início automático", onclick: () => { close(); undoLegacy(); } }) : null,
+      h("button", { class: "btn primary", text: "Pronto", onclick: close })]), close);
+}
+function showLegacyError(msg) {
+  const close = () => closeModal("legacy");
+  openModal("legacy", modal("O histórico não veio", h("p", { role: "alert", text: msg }),
+    [h("button", { class: "btn", text: "Fechar", onclick: close }), h("button", { class: "btn primary", text: "Tentar de novo", onclick: startLegacy })]), close);
+}
+async function undoLegacy() {
+  if ((await call("clip_legacy_undo")) === undefined) return;
+  toast("O RenanClip volta a abrir com o sistema");
+  await fetchClipState();
+  if (S.drawer) drawDrawer();
+}
+/** Nas Configurações: o caminho de volta do início automático. */
+const legacyUndoBlock = () => CLIP.state?.legacy?.can_undo ? h("div", { class: "field" }, h("span", { class: "label", text: "RenanClip antigo" }),
+  h("button", { class: "btn", text: "Voltar ao início automático", onclick: undoLegacy }),
+  h("p", { class: "hint", text: "O RenanClip saiu do início automático quando o histórico veio. Com os dois abertos, a área de transferência daqui fica em espera." })) : null;
+
+function emptyBox() {
+  const q = CLIP.q.trim();
+  if (CLIP.error) return h("div", { class: "empty-list", role: "alert" }, icon("alert"), h("h3", { text: "Não consegui carregar a lista" }), h("p", { text: CLIP.error }), h("button", { class: "btn", text: "Tentar de novo", onclick: retryClip }));
+  if (q) return h("div", { class: "empty-list" }, icon("search"), h("h3", { text: `Nada encontrado para “${q}”` }), h("p", { text: CLIP.filter === "files" ? "A busca olha o nome dos arquivos." : "A busca olha textos, nomes de arquivos e o que está escrito nas imagens." }), h("button", { class: "btn", text: "Limpar busca", onclick: () => { $("q").value = ""; setQuery(""); $("q").focus(); } }));
+  const t = {
+    all: ["Nada por aqui ainda", "Copie algo neste aparelho ou envie um arquivo: tudo aparece nesta lista."],
+    copied: ["Nada copiado ainda", CLIP.state?.state === "paused" ? "A área de transferência está pausada." : "O que você copiar aqui, ou em um aparelho ligado, aparece nesta lista."],
+    files: ["Nenhum arquivo enviado ou recebido", "Arraste arquivos até um aparelho para enviar."],
+  }[CLIP.filter];
+  return h("div", { class: "empty-list" }, icon(CLIP.filter === "files" ? "file" : "copy"), h("h3", { text: t[0] }), h("p", { text: t[1] }));
+}
+
+function renderFilters() {
+  keepFocus($("filters"), () => fill($("filters"), FILTERS.map(([k, label]) =>
+    h("button", { class: "pill-btn", type: "button", "aria-pressed": String(CLIP.filter === k), text: label, onclick: () => setFilter(k) }))));
+}
+function setFilter(k) { CLIP.filter = k; CLIP.limit = PAGE; CLIP.shown = PAGE; CLIP.loading = true; renderFilters(); renderRecent(); fetchClip(); }
+let qTimer = 0;
+function setQuery(v) { CLIP.q = v; CLIP.limit = PAGE; CLIP.shown = PAGE; clearTimeout(qTimer); fetchClip(); renderRecent(); }
+$("q").addEventListener("input", (e) => { clearTimeout(qTimer); const v = e.target.value; qTimer = setTimeout(() => setQuery(v), 180); });
+$("q").addEventListener("keydown", (e) => { if (e.key === "Escape" && e.target.value) { e.stopPropagation(); e.target.value = ""; setQuery(""); } });
+// Teclado na lista: seta para baixo sai da busca, setas andam, Enter copia e Delete apaga.
+$("q").addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { e.preventDefault(); clipRows()[0]?.focus(); } });
+$("recent").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".item.clip");
+  if (!row || S.menu) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const rows = clipRows(), i = rows.indexOf(row) + (e.key === "ArrowDown" ? 1 : -1);
+    if (i < 0) $("q").focus(); else rows[i]?.focus();
+  } else if (e.target !== row) return; // num botão da linha, a tecla é dele
+  else if (e.key === "Enter") { e.preventDefault(); copyItem(row.dataset.id); }
+  else if (e.key === "Delete") { e.preventDefault(); deleteItem(row.dataset.id); }
+});
+$("recent").addEventListener("click", (e) => {
+  const row = e.target.closest(".item.clip");
+  if (row && !e.target.closest("button") && !String(getSelection())) copyItem(row.dataset.id);
+});
+$("btn-pause").addEventListener("click", togglePause);
+
+$("clear-recent").addEventListener("click", () => {
+  const go = async () => {
+    closeModal("clear");
+    await call("clear_finished"); await call("clear_history");
+    const n = clipOn() ? await call("clip_clear") : 0;
+    S.snap.transfers = S.snap.transfers.filter((t) => !t.finished); S.snap.history = [];
+    CLIP.shown = PAGE;
+    renderRecent(); fetchClip();
+    toast(n ? `Histórico limpo (${n} ${n === 1 ? "item copiado" : "itens copiados"}); fixados ficam` : "Histórico limpo");
+  };
+  openModal("clear",
+    modal("Limpar o histórico?", h("p", { text: "Apaga os itens copiados e as transferências concluídas. Os itens fixados ficam, e os arquivos já recebidos continuam na pasta de recebimento." }),
+      [h("button", { class: "btn", text: "Cancelar", onclick: () => closeModal("clear") }), h("button", { class: "btn danger", text: "Limpar", onclick: go })]),
+    () => closeModal("clear"));
+});
+
 function renderRecent() {
-  // Em andamento primeiro; envios que falharam nesta sessão ficam à mão para "Tentar de novo".
-  const live = [...S.snap.transfers].filter((t) => !t.finished || (t.dir === "send" && t.state !== "done" && !t.id.startsWith("p")))
-    .sort((a, b) => Number(a.finished) - Number(b.finished) || b.started - a.started);
-  const twin = (e) => live.some((t) => t.finished && t.dir === e.dir && t.peer_name === e.peer && t.summary === e.summary && t.state === e.status);
-  const all = S.snap.history.filter((e) => !twin(e));
-  const hist = S.showAll ? all : all.slice(0, HISTORY_SHOWN);
-  const any = S.snap.transfers.some((t) => t.finished) || S.snap.history.length;
-  keepFocus($("recent"), () => fill($("recent"),
-    live.length || hist.length
-      ? h("div", { class: "list" }, live.map(recentRow), hist.map(historyRow))
-      : null,
-    all.length > hist.length ? h("div", { class: "list-foot" }, h("button", { class: "link", text: `Mostrar tudo (${all.length})`, onclick: () => { S.showAll = true; renderRecent(); } })) : null));
+  if (!S.snap) return;
+  const st = CLIP.state?.state;
+  const pb = $("btn-pause");
+  pb.hidden = !CLIP.state || ["off", "error", "standby"].includes(st);
+  pb.textContent = st === "paused" ? "Retomar" : "Pausar";
+  pb.setAttribute("aria-pressed", String(st === "paused"));
+  pb.title = st === "paused" ? "Voltar a copiar, enviar e receber" : "Pausar a área de transferência (nada sai nem entra)";
+  renderNotices();
+  const rows = buildRows();
+  const shown = rows.slice(0, CLIP.shown);
+  const more = rows.length > shown.length || (CLIP.items.length >= CLIP.limit && CLIP.limit < MAX_CLIP);
+  const body = CLIP.loading && !rows.length
+    ? h("div", { class: "empty-list", role: "status" }, h("div", { class: "skel" }), h("div", { class: "skel" }), h("div", { class: "skel short" }), h("p", { class: "hint", text: "Carregando…" }))
+    : shown.length
+      ? h("div", { class: "list" }, shown.map((r) => (r.k === "c" ? clipRow(r.it) : r.k === "t" ? recentRow(r.t) : historyRow(r.e))))
+      : emptyBox();
+  // Foco numa linha: volta ao mesmo item ou, se ele saiu, ao que ficou no lugar.
+  const row = document.activeElement?.matches?.("#recent .item.clip") ? document.activeElement : null;
+  const at = row ? clipRows().indexOf(row) : -1;
+  keepFocus($("recent"), () => fill($("recent"), body,
+    more ? h("div", { class: "list-foot" }, h("button", { class: "link", text: "Mostrar mais", onclick: () => { CLIP.shown += PAGE; if (CLIP.items.length >= CLIP.limit) { CLIP.limit = Math.min(MAX_CLIP, CLIP.limit + PAGE); fetchClip(); } renderRecent(); } })) : null));
+  if (row) {
+    const now = clipRows();
+    (now.find((r) => r.dataset.id === row.dataset.id) || now[at] || now[now.length - 1] || $("q")).focus({ preventScroll: true });
+  }
+  const any = rows.length || S.snap.transfers.some((t) => t.finished) || S.snap.history.length;
   $("clear-recent").hidden = !any;
-  $("recent-box").hidden = !(live.length || hist.length);
 }
 $("chip-ts").addEventListener("click", () => toast(TAILSCALE[S.snap.tailscale] || ""));
 $("btn-empty-add").addEventListener("click", () => addDialog());
@@ -457,7 +777,7 @@ function openModal(key, node, onOutside) {
   closeModal(key);
   S.modals.push({ key, node, onOutside });
   drawModals();
-  node.querySelector("input, button:not(:disabled)")?.focus();
+  node.querySelector("input:not(:disabled), button:not(:disabled)")?.focus();
 }
 function closeModal(key) {
   S.modals = S.modals.filter((m) => m.key !== key);
@@ -488,11 +808,15 @@ function askDiscard(title, text, discard) {
 
 function openPrompt(ev) {
   if (ev.type === "pair_prompt") {
-    const answer = (ok) => { closeModal("pair"); S.snap.pending = S.snap.pending.filter((e) => e.req_id !== ev.req_id); call("confirm_pair", { reqId: ev.req_id, ok }); };
+    // Com a área fechada o pareamento não a liga: a chave não pode prometer isso.
+    const can = clipOn();
+    const clipSw = h("input", { type: "checkbox", checked: can, disabled: !can });
+    const answer = (ok) => { closeModal("pair"); S.snap.pending = S.snap.pending.filter((e) => e.req_id !== ev.req_id); call("confirm_pair", { reqId: ev.req_id, ok, clip: clipSw.checked }); };
     const code = ev.code.replace(/(\d{3})(\d{3})/, "$1 $2");
     openModal("pair",
       modal(`Parear com ${ev.peer_name}`,
-        h("div", {}, h("div", { class: "code", text: code }), h("p", { class: "hint", text: "Confirme que este mesmo código aparece no outro aparelho. Se for diferente, cancele." })),
+        h("div", {}, h("div", { class: "code", text: code }), h("p", { class: "hint", text: "Confirme que este mesmo código aparece no outro aparelho. Se for diferente, cancele." }),
+          h("label", { class: "switch inline" }, clipSw, h("span", {}, h("span", { text: "Ligar a área de transferência" }), h("div", { class: "hint", text: can ? "Textos, imagens e arquivos copiados passam a ser trocados com este aparelho, nos dois lados. Dá para desligar depois no cartão dele." : "A área de transferência está desligada agora. Ligue depois no cartão do aparelho." })), h("span", { class: "tog", "aria-hidden": "true" }))),
         [h("button", { class: "btn", text: "Cancelar", onclick: () => answer(false) }), h("button", { class: "btn primary", text: "É o mesmo código", onclick: () => answer(true) })]),
       () => answer(false));
   } else if (ev.type === "offer") {
@@ -586,13 +910,22 @@ function renderSend() {
 }
 
 /* ---------- configurações ---------- */
-const dirty = () => S.drawer && JSON.stringify(S.drawer.draft) !== JSON.stringify(S.snap.settings);
+const clipDirty = () => !!S.drawer?.clip && JSON.stringify(S.drawer.clip.draft) !== JSON.stringify(S.drawer.clip.orig);
+const dirty = () => S.drawer && (JSON.stringify(S.drawer.draft) !== JSON.stringify(S.snap.settings) || clipDirty());
 
 function openSettings() {
   if (S.drawer) return;
-  S.drawer = { draft: { ...S.snap.settings }, saving: false };
+  S.drawer = { draft: { ...S.snap.settings }, saving: false, clip: null };
   drawDrawer();
   $("drawer").querySelector("input")?.focus();
+  // Ajustes da área de transferência vêm do próprio motor; desligada, a seção só avisa.
+  const d = S.drawer;
+  invoke("clip_settings").then((c) => {
+    if (S.drawer !== d) return;
+    const draft = { ...c, ignored_apps: (c.ignored_apps || []).join(", ") };
+    d.clip = { draft, orig: { ...draft } };
+    drawDrawer();
+  }).catch(() => {});
 }
 const upd = () => S.snap?.update || { state: "idle" };
 const installing = () => upd().state === "installing";
@@ -684,6 +1017,15 @@ async function saveSettings() {
   const d = S.drawer;
   d.saving = true;
   drawDrawer();
+  if (clipDirty()) {
+    const { draft, orig } = d.clip;
+    const patch = {};
+    for (const k of Object.keys(draft)) if (draft[k] !== orig[k]) patch[k] = k === "ignored_apps" ? draft[k].split(",").map((a) => a.trim()).filter(Boolean) : draft[k];
+    const c = await call("clip_set_settings", { patch });
+    if (!c) { d.saving = false; drawDrawer(); return; }
+    d.clip = { draft: { ...c, ignored_apps: (c.ignored_apps || []).join(", ") }, orig: { ...c, ignored_apps: (c.ignored_apps || []).join(", ") } };
+    fetchClipState();
+  }
   const saved = await call("update_settings", { patch: d.draft });
   if (saved) {
     S.snap.settings = saved;
@@ -694,6 +1036,50 @@ async function saveSettings() {
     d.saving = false;
     drawDrawer();
   }
+}
+
+/** Combinação apertada no campo do atalho vira texto ("Ctrl+Alt+V"). Letras soltas seguem digitáveis. */
+function captureHotkey(e, set) {
+  const put = (v) => { e.preventDefault(); e.target.value = v; set(v); };
+  const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.target.blur(); return; }
+  if (plain && !e.shiftKey && (e.key === "Backspace" || e.key === "Delete")) return put("");
+  if (plain || e.key === "Tab" || !e.code || e.getModifierState("AltGraph")) return;
+  if (["Control", "Shift", "Alt", "Meta", "OS", "Super"].includes(e.key)) return;
+  const onlyCtrl = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+  if (onlyCtrl && /^[acvxz]$/i.test(e.key)) return; // edição normal do campo
+  const keys = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super", e.code.replace(/^(Key|Digit)/, "")];
+  put(keys.filter(Boolean).join("+"));
+}
+const OCR_MISSING = "Sem o Tesseract neste PC, nenhuma imagem é lida. Para instalar: no Linux, sudo apt install tesseract-ocr tesseract-ocr-por; no Windows, o instalador do UB Mannheim, com o idioma português.";
+
+function clipBlock(d) {
+  const c = d.clip;
+  const head = h("span", { class: "label", text: "Área de transferência" });
+  if (!c) return h("div", { class: "field", id: "clip-settings" }, head,
+    h("p", { class: "hint", text: clipOn() || !CLIP.state ? "Carregando…" : "Indisponível enquanto a área de transferência está desligada ou em espera." }));
+  const set = (k, v) => { c.draft[k] = v; $("save-btn").disabled = !dirty(); };
+  const sw = (k, label, hint) => h("label", { class: "switch" },
+    h("input", { type: "checkbox", checked: !!c.draft[k], disabled: d.saving, onchange: (e) => { set(k, e.target.checked); } }),
+    h("span", {}, h("span", { text: label }), hint ? h("div", { class: "hint", text: hint }) : null),
+    h("span", { class: "tog", "aria-hidden": "true" }));
+  const num = (k, id, label, unit) => h("div", { class: "num-row" }, h("label", { for: id, text: label }),
+    h("div", { class: "num-box" }, h("input", { class: "input", id, type: "number", min: "1", value: String(c.draft[k]), disabled: d.saving, oninput: (e) => set(k, Math.max(1, Math.round(+e.target.value) || 1)) }), h("span", { class: "hint", text: unit })));
+  return h("div", { class: "field", id: "clip-settings" }, head,
+    sw("sync_images", "Compartilhar imagens", "Imagens copiadas vão para os aparelhos ligados."),
+    sw("sync_files", "Compartilhar arquivos", "Arquivos copiados vão para os aparelhos ligados."),
+    sw("ocr_images", "Ler o texto das imagens", "Leitura local, sem rede: a busca passa a achar prints."),
+    CLIP.state?.ocr?.enabled && !CLIP.state.ocr.available ? h("p", { class: "hint warn-hint", text: OCR_MISSING }) : null,
+    sw("auto_paste", "Colar direto ao escolher na lista rápida"),
+    h("label", { for: "f-hotkey", text: "Atalho da lista rápida" }),
+    h("input", { class: "input", id: "f-hotkey", value: c.draft.hotkey, disabled: d.saving, placeholder: "Sem atalho", autocomplete: "off", spellcheck: "false", "aria-describedby": "hk-hint", onkeydown: (e) => captureHotkey(e, (v) => set("hotkey", v)), oninput: (e) => set("hotkey", e.target.value) }),
+    h("p", { class: "hint", id: "hk-hint", text: "Clique e aperte as teclas. Backspace limpa; vazio = sem atalho." }),
+    num("retention_days", "f-ret", "Guardar o histórico por", "dias"),
+    num("max_blob_mb", "f-blob", "Maior item compartilhado", "MB"),
+    num("store_cap_mb", "f-cap", "Espaço de imagens e arquivos", "MB"),
+    h("label", { for: "f-ign", text: "Apps ignorados (separe por vírgula)" }),
+    h("input", { class: "input", id: "f-ign", value: c.draft.ignored_apps, disabled: d.saving, autocomplete: "off", spellcheck: "false", oninput: (e) => set("ignored_apps", e.target.value) }),
+    h("p", { class: "hint", text: "Cópias desses apps (gerenciadores de senha, por exemplo) nunca entram na lista." }));
 }
 
 function drawDrawer() {
@@ -733,6 +1119,8 @@ function drawDrawer() {
         h("input", { id: "f-lanes", type: "range", min: "1", max: "8", value: String(d.draft.lanes), disabled: d.saving, oninput: (e) => { typing("lanes")(e); $("lanes-label").textContent = `Conexões paralelas por envio: ${d.draft.lanes}`; } }),
         h("p", { class: "hint", text: "Mais conexões aproveitam melhor a rede; 4 serve para a maioria." })),
       sharedBlock(),
+      clipBlock(d),
+      legacyUndoBlock(),
       updateBlock(),
       h("div", { class: "field" }, h("span", { class: "label", text: "Sair" }),
         h("button", { class: "btn danger", text: "Encerrar o RenanDrop", onclick: () => call("quit") }),

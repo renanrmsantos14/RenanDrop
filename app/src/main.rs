@@ -1,6 +1,7 @@
 // Sem console no Windows.
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+mod clip;
 mod control;
 mod edge;
 mod integration;
@@ -15,7 +16,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
@@ -190,12 +191,12 @@ fn unpair(st: St, id: String) -> Res<()> {
 }
 
 #[tauri::command]
-fn confirm_pair(st: St, req_id: String, ok: bool) {
+fn confirm_pair(st: St, req_id: String, ok: bool, clip: bool) {
     st.pending
         .lock()
         .unwrap()
         .retain(|e| !matches!(e, Event::PairPrompt { req_id: r, .. } if *r == req_id));
-    st.engine.confirm_pair(&req_id, ok);
+    st.engine.confirm_pair(&req_id, ok, clip);
 }
 
 #[tauri::command]
@@ -467,6 +468,7 @@ fn reveal_path(path: String) {
 }
 
 fn quit_app(app: &AppHandle) {
+    clip::clean_exit();
     app.state::<App>().engine.shutdown();
     app.exit(0);
 }
@@ -661,8 +663,21 @@ fn init_log() {
 
 fn main() {
     init_log();
+    // O contexto do Tauri é gerado uma vez só: serve ao app e à lista rápida (processo filho).
+    let context = tauri::generate_context!();
+    if std::env::args().any(|a| a == "--clip-popup") {
+        match clip::popup::builder().build(context) {
+            Ok(app) => app.run(|_, _| {}),
+            Err(e) => {
+                eprintln!("lista rápida não abriu: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let args = parse_args();
     let profile = args.profile.clone().unwrap_or_else(default_profile_dir);
+    let clip_profile = profile.clone();
     let exe = std::env::current_exe().unwrap_or_default();
     let ctrl_port = args.ctrl_port.unwrap_or(control::DEFAULT_PORT);
     if args.relaunch {
@@ -680,6 +695,7 @@ fn main() {
             &control::Msg {
                 token: t.clone(),
                 paths: args.send.clone(),
+                cmd: None,
             },
         ) {
             control::Claim::Forwarded => return,
@@ -722,6 +738,7 @@ fn main() {
     let relaunched = args.relaunch;
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(App {
             engine,
             pending: Mutex::new(Vec::new()),
@@ -753,6 +770,20 @@ fn main() {
             clear_history,
             rescan,
             update_settings,
+            clip::cmds::clip_state,
+            clip::cmds::clip_history,
+            clip::cmds::clip_thumb,
+            clip::cmds::clip_copy,
+            clip::cmds::clip_pin,
+            clip::cmds::clip_delete,
+            clip::cmds::clip_clear,
+            clip::cmds::clip_settings,
+            clip::cmds::clip_set_settings,
+            clip::cmds::clip_set_paused,
+            clip::cmds::clip_device,
+            clip::cmds::clip_retry,
+            clip::cmds::clip_legacy_import,
+            clip::cmds::clip_legacy_undo,
             check_update,
             install_update,
             pick_paths,
@@ -773,13 +804,21 @@ fn main() {
             });
             if let (Some(l), Some(token)) = (listener, token) {
                 let h = h.clone();
-                control::serve(l, token, move |m| stage(&h, m.paths));
+                control::serve(l, token, move |m| match m.cmd {
+                    Some(c) => Some(clip::control(&c).to_string()),
+                    None => {
+                        stage(&h, m.paths);
+                        None
+                    }
+                });
             }
             if relaunched {
                 // Veio de uma atualização: o popup do processo anterior termina aqui, com o visto.
                 splash::done(&h, &current_version());
             }
             spawn_update_checker(h.clone());
+            let clip_engine = h.state::<App>().engine.clone();
+            clip::start(&h, clip_engine, clip_profile);
             if edge_on {
                 edge::spawn(&h);
             }
@@ -791,16 +830,19 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("erro ao iniciar o RenanDrop");
 
-    app.run(|_, e| {
+    app.run(|_, e| match e {
         // Fechar a janela não encerra o app: ele segue na bandeja recebendo arquivos.
-        if let RunEvent::ExitRequested { api, code, .. } = e {
+        RunEvent::ExitRequested { api, code, .. } => {
             if code.is_none() {
                 api.prevent_exit();
             }
         }
+        // Toda saída limpa, inclusive a da atualização, apaga o marcador de subida da clip.
+        RunEvent::Exit => clip::clean_exit(),
+        _ => {}
     });
 }
 
@@ -814,8 +856,17 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    let pause = CheckMenuItem::with_id(
+        app,
+        "clip_pause",
+        "Pausar área de transferência",
+        true,
+        false,
+        None::<&str>,
+    )?;
+    clip::set_tray_item(pause.clone());
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &folder, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &folder, &pause, &sep, &quit])?;
     TrayIconBuilder::with_id("main")
         .icon(tauri::image::Image::from_bytes(include_bytes!(
             "../icons/tray.png"
@@ -842,9 +893,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = std::fs::create_dir_all(&dir);
                 integration::open(&dir);
             }
+            "clip_pause" => clip::toggle_pause(),
             "quit" => quit_app(app),
             _ => {}
         })
         .build(app)?;
+    // O aviso de espera pode ter surgido antes do ícone.
+    clip::sync_tray();
     Ok(())
 }

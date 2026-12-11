@@ -1,5 +1,9 @@
 package dev.renandrop.protocol
 
+import dev.renandrop.protocol.clip.Clip
+import dev.renandrop.protocol.clip.ClipEvent
+import dev.renandrop.protocol.clip.ClipStore
+import dev.renandrop.protocol.clip.Status
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -171,7 +175,7 @@ private fun summarize(items: List<Item>): Triple<Int, Long, String> {
 class Node private constructor(
     private val store: Store,
     private val config: NodeConfig,
-    private val identity: Identity,
+    internal val identity: Identity,
     private val server: ServerSocket,
     private val listener: ((NodeEvent) -> Unit)?,
 ) : Closeable {
@@ -199,6 +203,15 @@ class Node private constructor(
     private val jobs = ArrayList<Job>()
     private val queues = HashMap<String, PeerQueue>()
     private val pairs = ConcurrentHashMap<String, ArrayBlockingQueue<Boolean>>()
+
+    /** Escolha de "ligar a área de transferência" dada junto da confirmação (por pedido); o padrão é ligada. */
+    private val pairClip = ConcurrentHashMap<String, Boolean>()
+
+    /** Nomes confirmados com a área de transferência desligada, até o pareamento terminar. */
+    private val pairClipOff: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Nomes cuja chave foi marcada de propósito na tela de pareamento: liga mesmo que o aparelho estivesse desligado. */
+    private val pairClipOn: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val offers = ConcurrentHashMap<String, ArrayBlockingQueue<Boolean>>()
     private val recvReg = ConcurrentHashMap<String, RecvTransfer>()
     private val pairBusy = AtomicBoolean(false)
@@ -216,7 +229,7 @@ class Node private constructor(
     /** Aparelhos pareados. */
     fun peers(): List<PairedPeer> = synchronized(peersLock) { peerList }
 
-    private fun peer(id: String): PairedPeer? = synchronized(peersLock) { peerList.firstOrNull { it.id == id } }
+    internal fun peer(id: String): PairedPeer? = synchronized(peersLock) { peerList.firstOrNull { it.id == id } }
 
     private fun mutatePeers(f: (List<PairedPeer>) -> List<PairedPeer>) {
         synchronized(peersLock) {
@@ -228,7 +241,10 @@ class Node private constructor(
     }
 
     /** Remove o pareamento (o outro aparelho também precisa remover o seu). */
-    fun unpair(peerId: String) = mutatePeers { l -> l.filter { it.id != peerId } }
+    fun unpair(peerId: String) {
+        clip?.peerRemoved(peerId)
+        mutatePeers { l -> l.filter { it.id != peerId } }
+    }
 
     /** Troca o nome mostrado de um aparelho pareado (só neste aparelho). */
     fun rename(peerId: String, name: String) = mutatePeers { l ->
@@ -243,6 +259,47 @@ class Node private constructor(
     /** Informa onde um aparelho (pareado ou não) pode ser alcançado, em ordem de preferência. */
     fun setAddresses(peerId: String, addrs: List<InetSocketAddress>) {
         if (addrs.isEmpty()) book.remove(peerId) else book[peerId] = addrs.toList()
+        clip?.poke()
+    }
+
+    internal fun addressesOf(peerId: String): List<InetSocketAddress> = book[peerId].orEmpty()
+
+    // ───────────── Área de transferência ─────────────
+
+    private val clipLock = Any()
+    private var clipError: String? = null
+
+    /** Área de transferência aberta, ou `null`. */
+    @Volatile
+    var clip: Clip? = null
+        private set
+
+    /**
+     * Abre a área de transferência; a lista de quem participa fica em `profile/clip/`. Falhou: lança a
+     * exceção, o erro fica em [clipStatus] e o resto segue igual. Sem abrir, este aparelho se comporta
+     * como uma versão antiga. O `listener` é chamado nas threads do canal: não bloqueie nele.
+     */
+    fun openClip(profile: File, clipStore: ClipStore, listener: (ClipEvent) -> Unit): Clip = synchronized(clipLock) {
+        check(clip == null && !stop.get()) { "a área de transferência já está aberta ou o app está saindo" }
+        try {
+            Clip.open(this, profile, clipStore, listener).also {
+                clip = it
+                clipError = null
+            }
+        } catch (e: Exception) {
+            clipError = e.message ?: e.javaClass.simpleName
+            throw e
+        }
+    }
+
+    fun clipStatus(): Status = clip?.status() ?: synchronized(clipLock) {
+        Status(if (clipError != null) "error" else "off", clipError)
+    }
+
+    /** Fecha os canais; [openClip] abre de novo. O histórico é de quem o abriu. */
+    fun closeClip() {
+        val c = synchronized(clipLock) { clip.also { clip = null } }
+        c?.close()
     }
 
     /** Pergunta "quem é você?" a um endereço (não precisa de pareamento). `null` se não responder. */
@@ -273,15 +330,22 @@ class Node private constructor(
         val reqId = "p${seq.getAndIncrement()}"
         val q = ArrayBlockingQueue<Boolean>(1)
         pairs[reqId] = q
+        pairClipOff.remove(p.peerName)
+        pairClipOn.remove(p.peerName)
         emit(NodeEvent.PairPrompt(reqId, p.peerName, p.code, p.outgoing))
         val r = q.poll(120, TimeUnit.SECONDS) ?: false
         pairs.remove(reqId)
+        val chose = pairClip.remove(reqId)
+        if (r && chose == false) pairClipOff.add(p.peerName)
+        if (r && chose == true) pairClipOn.add(p.peerName)
         return r
     }
 
     /** Resposta da pessoa ao código mostrado em [NodeEvent.PairPrompt]. */
-    fun confirmPair(reqId: String, ok: Boolean) {
-        pairs[reqId]?.offer(ok)
+    fun confirmPair(reqId: String, ok: Boolean, clip: Boolean = true) {
+        val q = pairs[reqId] ?: return
+        pairClip[reqId] = clip
+        q.offer(ok)
     }
 
     /** Pareia com um aparelho cujos endereços já são conhecidos ([setAddresses]). O resultado vem em eventos. */
@@ -324,10 +388,18 @@ class Node private constructor(
             return
         }
         val id = p.id.hex()
+        val clip = clip
+        // Par refeito de um aparelho que estava desligado: continua desligado.
+        // Também fica desligado se a pessoa desligou na tela de pareamento (antes de abrir qualquer canal).
+        val off = pairClipOff.remove(p.name)
+        // Escolha explícita marcada liga de novo (o "desde" recomeça em peerPaired; nunca manda o passado).
+        val on = pairClipOn.remove(p.name)
+        val keepOff = off || (!on && clip != null && peer(id) != null && !clip.deviceOn(id))
         mutatePeers { l ->
             val old = l.firstOrNull { it.id == id }
             l.filter { it.id != id } + PairedPeer(id, p.name.trim().take(64).ifEmpty { "Aparelho" }, p.publicKey, System.currentTimeMillis(), old?.autoAccept)
         }
+        clip?.peerPaired(id, keepOff)
         emit(NodeEvent.PairDone(true, p.name, null))
     }
 
@@ -635,6 +707,17 @@ class Node private constructor(
                             throw ProtocolException("join sem transferência")
                         }
                     }
+                    is Msg.Clip -> {
+                        val c = clip ?: throw ProtocolException("área de transferência fechada neste aparelho")
+                        val lasting = c.accept(peerId, m.code, ch)
+                        // Canal duradouro (um por aparelho): não conta no teto de conexões.
+                        conns.decrementAndGet()
+                        try {
+                            lasting.run()
+                        } finally {
+                            conns.incrementAndGet()
+                        }
+                    }
                     else -> throw ProtocolException("mensagem inicial inesperada")
                 }
             }
@@ -729,6 +812,7 @@ class Node private constructor(
     /** Encerra o nó: cancela transferências, fecha a porta e as conexões. */
     override fun close() {
         if (!stop.compareAndSet(false, true)) return
+        closeClip()
         val all = synchronized(jobs) { jobs.toList() }
         for (j in all) if (!j.info().finished) {
             j.cancelRequested = true
@@ -738,7 +822,8 @@ class Node private constructor(
             server.close()
         } catch (_: IOException) {
         }
-        for (s in liveSockets.toList()) {
+        // Sem cópia: toList() de um conjunto concorrente quebra se a última conexão fecha no meio.
+        for (s in liveSockets) {
             try {
                 s.close()
             } catch (_: IOException) {

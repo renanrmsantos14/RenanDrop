@@ -17,6 +17,9 @@ pub const DEFAULT_PORT: u16 = 47819;
 pub struct Msg {
     pub token: String,
     pub paths: Vec<String>,
+    /// Comando da área de transferência (testes ponta a ponta); a resposta é uma linha JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<String>,
 }
 
 pub enum Claim {
@@ -77,7 +80,12 @@ fn forward(addr: SocketAddr, msg: &Msg) -> Result<()> {
     Ok(())
 }
 
-pub fn serve(l: TcpListener, token: String, on_msg: impl Fn(Msg) + Send + 'static) {
+/// `on_msg` devolve a resposta em JSON quando o recado traz um comando; sem comando, responde "ok".
+pub fn serve(
+    l: TcpListener,
+    token: String,
+    on_msg: impl Fn(Msg) -> Option<String> + Send + 'static,
+) {
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
             let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
@@ -92,8 +100,8 @@ pub fn serve(l: TcpListener, token: String, on_msg: impl Fn(Msg) + Send + 'stati
             };
             let mut s = s;
             if m.token == token {
-                on_msg(m);
-                let _ = writeln!(s, "ok");
+                let reply = on_msg(m).unwrap_or_else(|| "ok".to_string());
+                let _ = writeln!(s, "{reply}");
             } else {
                 let _ = writeln!(s, "no");
             }

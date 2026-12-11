@@ -1,7 +1,7 @@
 name: Android smoke
 
 # Abre o app num emulador (debug e release) e guarda o logcat. Serve para pegar a pilha de um crash na abertura.
-# Depois tira os prints da tela principal, de Recentes e de Ajustes (claro e escuro) para o artefato.
+# Depois tira os prints da tela principal, da lista única (copiados e arquivos: com itens, filtro, busca, pausada, vazia, claro e escuro) e de Ajustes para o artefato.
 on:
   push:
     branches: [main, "claude/**"]
@@ -74,6 +74,7 @@ jobs:
           script: |
             bash scripts/android-smoke.sh
             bash scripts/android-prints.sh
+            cd android && ./gradlew --no-daemon :app:connectedDebugAndroidTest
       - if: always()
         uses: actions/upload-artifact@v4
         with:

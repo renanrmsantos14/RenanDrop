@@ -106,6 +106,10 @@ internal sealed interface Msg {
     data class ListDir(val root: String, val path: String) : Msg
     data class Listing(val entries: List<RemoteEntry>, val truncated: Boolean) : Msg
     data class Pull(val root: String, val path: String) : Msg
+
+    // Área de transferência: abre o canal duradouro (ver o pacote clip).
+    data class Clip(val code: String) : Msg
+    data class ClipOk(val code: String) : Msg
 }
 
 internal fun Msg.encode(): ByteArray {
@@ -135,6 +139,8 @@ internal fun Msg.encode(): ByteArray {
             "truncated" to truncated,
         )
         is Msg.Pull -> linkedMapOf("t" to "pull", "root" to root, "path" to path)
+        is Msg.Clip -> linkedMapOf("t" to "clip", "code" to code)
+        is Msg.ClipOk -> linkedMapOf("t" to "clip_ok", "code" to code)
     }
     return Json.write(m)
 }
@@ -179,6 +185,8 @@ internal fun decodeMsg(b: ByteArray, off: Int, len: Int): Msg {
             o.boolOr("truncated", false),
         )
         "pull" -> Msg.Pull(o.str("root"), o.str("path"))
+        "clip" -> Msg.Clip(o.str("code"))
+        "clip_ok" -> Msg.ClipOk(o.str("code"))
         else -> throw ProtocolException("mensagem desconhecida: $t")
     }
 }

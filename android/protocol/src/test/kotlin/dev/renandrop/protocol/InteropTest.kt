@@ -241,15 +241,20 @@ class InteropTest {
     @Test
     fun e3_cancelarEnvioKotlin() = withTmp("cancel") { tmp ->
         val f = fixture(tmp)
+        // Sem freio, o loopback entrega tudo antes do primeiro aviso de progresso (até 1 s).
+        val proxy = CutProxy(f.r.addr).apply { delayMs = 5 }
         pairedLeaves(f) {
-            val src = File(tmp, "src")
-            writeRandom(File(src, "c.bin"), 200 * MIB, 41)
-            val jid = f.k.sendFiles(f.r.id, listOf(File(src, "c.bin")))
-            f.ke.awaitTransfer(60_000) { it.id == jid && it.state == TransferState.SENDING && it.bytes > 5 * MIB }
-            f.k.cancel(jid)
-            val end = f.ke.awaitTransfer(30_000) { it.id == jid && it.finished }
-            assertEquals(TransferState.CANCELLED, end.state, end.error)
-            f.r.awaitTransfer(30_000, "fim no Rust") { it["dir"] == "recv" && it["finished"] == true }
+            proxy.use {
+                val src = File(tmp, "src")
+                writeRandom(File(src, "c.bin"), 200 * MIB, 41)
+                f.k.setAddresses(f.r.id, listOf(proxy.addr))
+                val jid = f.k.sendFiles(f.r.id, listOf(File(src, "c.bin")))
+                f.ke.awaitTransfer(60_000) { it.id == jid && it.state == TransferState.SENDING && it.bytes > 5 * MIB }
+                f.k.cancel(jid)
+                val end = f.ke.awaitTransfer(30_000) { it.id == jid && it.finished }
+                assertEquals(TransferState.CANCELLED, end.state, end.error)
+                f.r.awaitTransfer(30_000, "fim no Rust") { it["dir"] == "recv" && it["finished"] == true }
+            }
         }
     }
 

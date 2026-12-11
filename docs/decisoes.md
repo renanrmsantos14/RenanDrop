@@ -25,3 +25,11 @@ mDNS na LAN; fora dela, pares da tailnet via `tailscale status --json` (somente 
 
 ## 5. Desempenho
 Segmentos de 8 MiB, quadros de 256 KiB, 4 pistas TCP paralelas (1 a 8), leitura e gravação posicional sem carregar o arquivo na memória, arquivo de destino pré-alocado esparso. O SHA-256 por segmento é calculado no envio e conferido no recebimento; em CPU sem SHA-NI (como a deste PC) ele é o limite por pista, por isso o paralelismo.
+
+## 6. Área de transferência: união do RenanClip no RenanDrop
+Decidido em 11/12/2026. O RenanClip deixa de ser um app à parte; a função entra no RenanDrop sem mudar o que ela faz (RenanMeet e RenanTalk ficam fora).
+- **Por quê**: os dois já tinham pareamento, descoberta, bandeja, serviço e atualizador próprios. Juntos, some o segundo pareamento, a segunda porta e a segunda instalação.
+- **Como**: a área de transferência é um canal duradouro (um por aparelho) dentro da sessão cifrada que já existe entre pareados (`docs/protocolo.md`). O histórico fica em SQLite próprio (`core/src/clip/store.rs`); a captura e a aplicação ficam no app do PC (`app/src/clip/`) e no serviço do Android.
+- **Padrão ligado**: aparelhos já pareados e os pareados no futuro começam com a área de transferência ligada, com chave por aparelho e pausa geral. Risco aceito: tudo o que se copia vai a todos os ligados, inclusive de quem antes só trocava arquivos. Desligar vale nos dois lados na hora; religar não envia o que foi copiado enquanto estava desligado.
+- **Importar do antigo**: o histórico do RenanClip vem por ação explícita ("Trazer histórico e encerrar"). O original só é lido, o que vem nunca é oferecido a outros aparelhos e há volta para o início automático. Com o RenanClip aberto, a área do RenanDrop fica em espera para não haver dois donos da cópia.
+- **Alternativa descartada**: manter dois apps e só compartilhar o pareamento; exigiria dois serviços e dois atualizadores no mesmo aparelho.

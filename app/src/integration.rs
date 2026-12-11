@@ -108,7 +108,7 @@ fn xdg_data() -> std::path::PathBuf {
         .unwrap_or_else(|| renandrop_core::store::home_dir().join(".local/share"))
 }
 #[cfg(not(windows))]
-fn xdg_config() -> std::path::PathBuf {
+pub(crate) fn xdg_config() -> std::path::PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(Into::into)
         .unwrap_or_else(|| renandrop_core::store::home_dir().join(".config"))
