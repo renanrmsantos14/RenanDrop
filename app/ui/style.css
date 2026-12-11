@@ -163,11 +163,12 @@ button.chip { cursor: pointer; }
 
 /* ---------- aparelho: interruptor da área de transferência ---------- */
 .device > .clip-sw {
-  position: relative; z-index: 1; pointer-events: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-top: 6px; padding: 4px 8px 4px 10px; min-height: 30px; width: 100%; border: 0; border-radius: 12px; text-align: left; line-height: 1.15; background: var(--surface-2);
-  color: var(--muted); font-size: 11.5px; cursor: pointer; transition: background .12s, color .12s, transform .1s var(--ease);
+  position: relative; z-index: 1; pointer-events: auto; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  margin-top: 6px; padding: 4px 6px 4px 8px; min-height: 30px; width: 100%; border: 0; border-radius: 12px; text-align: left; line-height: 1.15; background: var(--surface-2);
+  color: var(--muted); font-size: 10.5px; cursor: pointer; transition: background .12s, color .12s, transform .1s var(--ease);
 }
-.device > .clip-sw span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* quebra só entre palavras: "Área de / transferência", nunca no meio da palavra */
+.device > .clip-sw span:first-child { flex: 1; min-width: 0; hyphens: manual; }
 .device > .clip-sw:hover:not(:disabled) { background: var(--accent-soft); color: var(--text); }
 .device > .clip-sw:active:not(:disabled) { transform: scale(.97); }
 .device > .clip-sw:disabled { opacity: .5; cursor: default; }
