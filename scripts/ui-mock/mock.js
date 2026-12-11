@@ -26,6 +26,58 @@ const snap = {
     { ts: now - 2e8, dir: "send", peer: "Notebook Ana", summary: "contrato.docx", files: 1, bytes: 90e3, status: "failed", path: null },
   ],
 };
+
+// ---- área de transferência (dados fictícios) ----
+// ?cs=active|paused|standby|error|off  ?items=0 (vazia)  ?fail=1 (lista falha)  ?slow=1 (carregando para sempre)
+const cs = q.get("cs") || "active";
+const min = 6e4;
+let clipItems = q.get("items") === "0" ? [] : [
+  { id: "c1", kind: "text", name: "", mime: "text/plain", size: 96, text: "Reunião com a Ana sexta às 14h30, sala 2. Levar a proposta revisada e o contrato assinado.", ts: now - 2 * min, pinned: true, origin: "me", ocr: null },
+  { id: "c2", kind: "image", name: "Captura de tela", mime: "image/png", size: 412e3, text: null, ts: now - 5 * min, pinned: false, origin: "p1", ocr: "Boleto vencimento 15/12 valor R$ 1.280,00 pagar até sexta" },
+  { id: "c3", kind: "text", name: "", mime: "text/plain", size: 41, text: "https://exemplo.com.br/relatorio?id=48213&ref=painel", ts: now - 14 * min, pinned: false, origin: "p2", ocr: null },
+  { id: "c4", kind: "file", name: "proposta-final.pdf", mime: "application/pdf", size: 2.4e6, text: null, ts: now - 40 * min, pinned: false, origin: "me", ocr: null },
+  { id: "c5", kind: "text", name: "", mime: "text/plain", size: 380, text: "Olá! Segue a cotação para o traslado executivo de segunda: sedan premium, motorista bilíngue, tarifa confirmada. Qualquer ajuste é só avisar por aqui.", ts: now - 3 * 36e5, pinned: false, origin: "me", ocr: null },
+  { id: "c6", kind: "image", name: "Planta do salão", mime: "image/png", size: 1.1e6, text: null, ts: now - 26 * 36e5, pinned: false, origin: "me", ocr: "" },
+  { id: "c7", kind: "text", name: "", mime: "text/plain", size: 20, text: "<img src=x onerror=alert(1)>", ts: now - 30 * 36e5, pinned: false, origin: "me", ocr: null },
+  ...Array.from({ length: 70 }, (_, i) => ({ id: "f" + i, kind: "text", name: "", mime: "text/plain", size: 20, text: "Anotação rápida número " + (i + 1), ts: now - (40 + i) * 36e5, pinned: false, origin: "me", ocr: null })),
+];
+const mfold = (v) => String(v || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+let paused = cs === "paused";
+let devOn = { p1: true, p2: true, p3: false };
+const clipSettings = { retention_days: 7, paused: false, ignored_apps: ["keepass", "bitwarden"], sync_images: true, sync_files: true, max_blob_mb: 50, store_cap_mb: 500, hotkey: "Ctrl+Alt+V", auto_paste: true, ocr_images: true };
+const clipState = () => ({
+  state: cs === "active" || cs === "paused" ? (paused ? "paused" : "active") : cs,
+  error: cs === "error" ? "O banco da área de transferência não abriu (a última subida não terminou)." : null,
+  warning: q.get("warn") === "1" ? "A lista de aparelhos ligados não pôde ser lida: ninguém está ligado até você ligar de novo." : null,
+  hotkey_warning: q.get("hk") === "1" ? "outro programa já usa esse atalho." : null,
+  paused, hotkey: "Ctrl+Alt+V", ocr: { enabled: true, available: true },
+  devices: ["p1", "p2", "p3"].map((id) => ({ id, name: snap.peers.find((p) => p.id === id)?.name || id, on: devOn[id], connected: devOn[id] && id !== "p3" })),
+});
+const thumbSvg = (id) => "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="${id === "c2" ? "#7aa2ff" : "#9ad1b0"}"/><rect x="14" y="20" width="68" height="10" rx="3" fill="#fff" opacity=".8"/><rect x="14" y="40" width="48" height="8" rx="3" fill="#fff" opacity=".6"/><rect x="14" y="58" width="58" height="8" rx="3" fill="#fff" opacity=".6"/></svg>`);
+const clipCmd = (cmd, a) => {
+  const find = (id) => clipItems.find((i) => i.id === id);
+  switch (cmd) {
+    case "clip_state": return clipState();
+    case "clip_history": {
+      if (q.get("fail") === "1") throw "banco ilegível (mock)";
+      if (q.get("slow") === "1") return new Promise(() => {});
+      const k = mfold(a.query).trim();
+      return clipItems.filter((i) => (!a.kind || i.kind === a.kind) && (!k || mfold([i.text, i.name, i.ocr].join(" ")).includes(k)))
+        .sort((x, y) => Number(y.pinned) - Number(x.pinned) || y.ts - x.ts).slice(0, a.limit || 100);
+    }
+    case "clip_thumb": return thumbSvg(a.id);
+    case "clip_copy": { const i = find(a.id); if (i) i.ts = Date.now(); return null; }
+    case "clip_pin": { const i = find(a.id); if (i) i.pinned = a.pinned; return null; }
+    case "clip_delete": clipItems = clipItems.filter((i) => i.id !== a.id); return null;
+    case "clip_clear": { const n = clipItems.filter((i) => !i.pinned).length; clipItems = clipItems.filter((i) => i.pinned); return n; }
+    case "clip_settings": return { ...clipSettings };
+    case "clip_set_settings": Object.assign(clipSettings, a.patch); return { ...clipSettings };
+    case "clip_set_paused": paused = a.paused; return null;
+    case "clip_device": devOn[a.id] = a.on; return null;
+    case "clip_retry": return null;
+  }
+  return undefined;
+};
 const handlers = [];
 const calls = [];
 window.__mockCalls = calls;
@@ -35,6 +87,7 @@ window.__TAURI__ = {
   core: {
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
+      if (cmd.startsWith("clip_")) return clipCmd(cmd, args || {});
       if (cmd === "snapshot") return JSON.parse(JSON.stringify(snap));
       if (cmd === "take_staged") return [];
       if (cmd === "pick_paths") return ["/home/renan/Documentos/proposta.pdf"];
