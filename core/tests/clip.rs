@@ -270,7 +270,7 @@ fn entrega_texto_imagem_e_arquivo_sem_eco() {
         .unwrap();
     a.copy("depois");
     assert_eq!(b.applied().1, Payload::Text("depois".into()));
-    assert_eq!(b.clip().history("", Some("image").unwrap(), 10).len(), 1);
+    assert_eq!(b.clip().history("", Some("image"), 10).unwrap().len(), 1);
 
     // E no outro sentido.
     b.copy("do B");
@@ -349,7 +349,7 @@ fn desligar_com_item_na_fila_nao_entrega_o_resto() {
         n.clip().update_settings(|s| s.max_blob_mb = 100).unwrap();
     }
     for (quem_desliga, nome) in [(&b, "f1"), (&a, "f2")] {
-        let before = b.clip().history("", Some("file").unwrap(), 10).len();
+        let before = b.clip().history("", Some("file"), 10).unwrap().len();
         a.clip()
             .local_copy(LocalCopy::file(nome, "", vec![7; 60_000_000]))
             .unwrap();
@@ -360,7 +360,7 @@ fn desligar_com_item_na_fila_nao_entrega_o_resto() {
         assert!(!quem_desliga.connected(outro));
         settle();
         assert_eq!(
-            b.clip().history("", Some("file").unwrap(), 10).len(),
+            b.clip().history("", Some("file"), 10).unwrap().len(),
             before
         );
         assert!(!b.has(&depois));
@@ -371,7 +371,7 @@ fn desligar_com_item_na_fila_nao_entrega_o_resto() {
         a.copy(&format!("{nome} novo"));
         b.gets(&format!("{nome} novo"));
         assert_eq!(
-            b.clip().history("", Some("file").unwrap(), 10).len(),
+            b.clip().history("", Some("file"), 10).unwrap().len(),
             before
         );
         assert!(!b.has(&depois));
@@ -513,10 +513,18 @@ fn desfazer_o_par_derruba_e_par_novo_entra_ligado() {
     settle();
     assert!(!b.has("sem par A") && !a.has("sem par B"));
 
-    // Desligado por escolha e pareado de novo: continua desligado.
-    b.on(&a, false);
+    // Desligado e pareado de novo: vale a escolha feita no pareamento, e o passado não vai.
+    a.on(&b, false);
+    a.copy("enquanto desligado");
+    pair_with(&a, &b, false);
+    assert!(!a.clip().device_on(&b.id()));
     pair(&a, &b);
-    assert!(!b.clip().device_on(&a.id()));
+    assert!(a.clip().device_on(&b.id()));
+    linked(&a, &b);
+    a.copy("ligado de novo");
+    b.gets("ligado de novo");
+    settle();
+    assert!(!b.has("enquanto desligado"));
 }
 
 #[test]
@@ -575,8 +583,38 @@ fn primeira_abertura_liga_os_ja_pareados_e_so_ela() {
 fn parear_com_a_area_desligada_nasce_desligado() {
     let (a, b) = (node("A"), node("B"));
     pair_with(&a, &b, false);
+    a.copy("sem ligar A");
+    b.copy("sem ligar B");
+    settle();
     assert!(!a.clip().device_on(&b.id()));
-    assert!(!a.connected(&b));
+    assert!(!a.connected(&b) && !b.connected(&a));
+    assert!(!b.has("sem ligar A") && !a.has("sem ligar B"));
+}
+
+/// Relógio adiantado do outro lado: o item entra uma vez e, apagado aqui, não volta.
+#[test]
+fn item_com_hora_no_futuro_nao_volta_depois_de_apagado() {
+    let (a, b) = duo();
+    b.clip().set_standby(true);
+    until("A perder o canal", || !a.connected(&b));
+    a.copy("do futuro");
+    let db = rusqlite::Connection::open(a.dir().join("clip/historico.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db.execute("UPDATE items SET copiado_aqui = copiado_aqui + 3600000", [])
+        .unwrap();
+    b.clip().set_standby(false);
+    linked(&a, &b);
+    b.gets("do futuro");
+    let id = b.clip().history("", None, 500).unwrap()[0].id.clone();
+    b.clip().delete(&id).unwrap();
+    for _ in 0..2 {
+        b.clip().set_standby(true);
+        until("A perder o canal", || !a.connected(&b));
+        b.clip().set_standby(false);
+        linked(&a, &b);
+    }
+    settle();
+    assert!(!b.has("do futuro"));
 }
 
 #[test]

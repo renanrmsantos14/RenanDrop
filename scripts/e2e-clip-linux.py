@@ -65,6 +65,11 @@ def pixels(png_bytes):
     return im.size, hashlib.sha256(im.tobytes()).hexdigest()
 
 
+def copied(app):
+    """Ids que o app leu da área de transferência como cópia feita por outro programa."""
+    return set(re.findall(r"clip: copiado aqui (\w+)", app.logtext()))
+
+
 def main():
     for n in (APP, CLI):
         if not os.path.exists(n):
@@ -122,6 +127,12 @@ def main():
     check("imagem copiada em A chega em B com os mesmos pixels", got_img)
     time.sleep(6)  # espera um eco, se existir
     ni = lambda app: sum(1 for i in app.items() if i["kind"] == "image")
+    # O que chegou e foi aplicado nunca é lido de volta como cópia nova; o copiado de verdade é.
+    ids = lambda app, f: {i["id"] for i in app.items() if f(i)}
+    sent_a = ids(a, lambda i: i["text"] == txt or i["kind"] == "image")
+    sent_b = ids(b, lambda i: i["text"] == txt2)
+    check("sem eco: cada app só leu o que foi copiado no próprio display", len(sent_a) == 2 and len(sent_b) == 1 and
+          copied(a) == sent_a and copied(b) == sent_b, f"A={copied(a)} B={copied(b)} esperado A={sent_a} B={sent_b}")
     check("imagem não volta duplicada", ni(a) == 1 and ni(b) == 1, f"A={ni(a)} B={ni(b)}")
     ocr_ok = until(lambda: any("4521" in (i.get("ocr") or "") for i in a.items() if i["kind"] == "image"), 60)
     check("OCR leu o texto da imagem em A", ocr_ok, [i.get("ocr") for i in a.items() if i["kind"] == "image"])
@@ -134,6 +145,12 @@ def main():
     time.sleep(6)
     check("com A pausado, B não recebe", not any(i["text"] == pz for i in b.items()) and xpaste(DB).decode(errors="replace") != pz)
     check("com A pausado, A não guarda", not any(i["text"] == pz for i in a.items()))
+    pe = f"entrada-pausada-{random.randrange(10**8)}"
+    xcopy(DB, pe.encode())
+    time.sleep(6)
+    check("com A pausado, B guarda a cópia dele", any(i["text"] == pe for i in b.items()))
+    check("com A pausado, nada entra nem é aplicado em A", not any(i["text"] == pe for i in a.items()) and
+          xpaste(DA).decode(errors="replace") != pe)
     a.c("clip-pause-off")
     check("pausa desligada em A", a.status()["state"] == "active")
 

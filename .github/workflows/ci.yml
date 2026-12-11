@@ -124,6 +124,10 @@ jobs:
       - name: Histórico do RenanClip antigo
         if: ${{ !cancelled() }}
         run: python scripts/e2e-clip-legado.py e2e-bin e2e-out/legado
+      # Os mesmos testes de motor do job do Linux, com arquivos e soquetes do Windows (só este alvo).
+      - name: Testes da área de transferência (núcleo)
+        if: ${{ !cancelled() }}
+        run: cargo test -p renandrop-core --test clip --locked
       - name: Publicar logs
         if: always()
         uses: actions/upload-artifact@v4

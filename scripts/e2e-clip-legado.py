@@ -186,7 +186,7 @@ def main():
     ids = lambda: {i["id"] for i in a.items()}
     check("trava presa ao abrir: a área nasce em espera", until(lambda: estado() == "standby", 60), a.logtext()[-300:])
     r = traz()
-    check("quem não é o RenanClip não é encerrado", r["error"] and alheio.poll() is None and not ids(), r)
+    check("quem não é o RenanClip não é encerrado", "programa que não é ele" in (r["error"] or "") and alheio.poll() is None and not ids(), r)
     fechar(alheio)
     check("trava solta: a área volta sozinha", until(lambda: estado() == "active", 20))
 
@@ -200,7 +200,8 @@ def main():
     r = traz()
     with open(DB, "rb") as f:
         igual = f.read() == ruim
-    check("banco corrompido: recusa, sem trazer nada nem mexer nele", r["error"] and not ids() and igual, r)
+    check("banco corrompido: recusa, sem trazer nada nem mexer nele", "histórico do RenanClip" in (r["error"] or "") and
+          any(p in r["error"] for p in ("danificado", "abrindo a cópia")) and not ids() and igual, r)
     check("banco corrompido: o início automático fica", inicio() == auto and not legado()["can_undo"])
     shutil.copyfile(bom, DB)
 
@@ -212,8 +213,8 @@ def main():
     time.sleep(3)
     antes = retrato(DB)
     r = traz()
-    check("falha no meio: dá erro e não traz nada", r["error"] and not ids() and not r["imported"], r)
-    check("falha no meio: o RenanClip foi encerrado e reaberto", velho.poll() is not None and "foi reaberto" in r["error"] and r["running"], r)
+    check("falha no meio: dá erro e não traz nada", "imagem ou arquivo ilegível" in (r["error"] or "") and not ids() and not r["imported"], r)
+    check("falha no meio: o RenanClip foi encerrado e reaberto", velho.poll() is not None and "foi reaberto" in (r["error"] or "") and r["running"], r)
     check("falha no meio: o original segue igual", retrato(DB) == antes)
     check("falha no meio: o início automático fica", inicio() == auto and not r["can_undo"])
     velho.wait()

@@ -6,7 +6,7 @@ Uso (runner windows-latest, sessão de desktop interativa):
 A área de transferência do Windows é única por sessão: um lado é o app (que a observa e aplica) e
 o outro é o CLI, que só fala com o histórico. Prova texto e imagem nos dois sentidos, sem eco, pausa.
 """
-import os, random, struct, subprocess, sys, time, zlib
+import os, random, re, struct, subprocess, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_clip_common as t
 from e2e_clip_common import check, until
@@ -81,6 +81,12 @@ def main():
           sum(i["text"] == txt2 for i in a.items()) == 1 and sum(i["text"] == txt2 for i in list_b(b)) == 1 and
           sum(i["text"] == txt for i in a.items()) == 1)
 
+    # o que chegou e foi aplicado nunca é lido de volta como cópia nova; o copiado de verdade é
+    copied = lambda: set(re.findall(r"clip: copiado aqui (\w+)", a.logtext()))
+    by_text = lambda v: {i["id"] for i in a.items() if i["text"] == v}
+    check("o app leu o texto copiado aqui", by_text(txt) and by_text(txt) <= copied(), copied())
+    check("o app não leu de volta o texto recebido", by_text(txt2) and not by_text(txt2) & copied(), copied())
+
     # imagem: app -> B
     img1 = png_file(os.path.join(root, "i1.png"), 64, 48, 10)
     set_img = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
@@ -88,6 +94,8 @@ def main():
     ps(set_img.format(p=img1), sta=True)
     imgs = lambda items: [i for i in items if i["kind"] == "image"]
     check("imagem copiada no app chega em B", until(lambda: len(imgs(list_b(b))) >= 1, 30, 1))
+    ids1 = {i["id"] for i in imgs(a.items())}
+    check("o app leu a imagem copiada aqui", len(ids1) == 1 and ids1 <= copied(), copied())
     # imagem: B -> app
     img2 = png_file(os.path.join(root, "i2.png"), 80, 40, 99)
     b.cmd(f"clip-image {img2}")
@@ -97,6 +105,9 @@ def main():
     time.sleep(6)
     check("imagem sem eco (duas imagens, uma vez cada, nos dois lados)",
           len(imgs(a.items())) == 2 and len(imgs(list_b(b))) == 2, f"A={len(imgs(a.items()))}")
+
+    ids2 = {i["id"] for i in imgs(a.items())} - ids1
+    check("o app não leu de volta a imagem recebida", len(ids2) == 1 and not ids2 & copied(), copied())
 
     # pausa no app
     a.c("clip-pause-on")
@@ -111,7 +122,12 @@ def main():
     b.cmd(f"clip-copy {pz2}")
     time.sleep(6)
     check("com o app pausado, nada é aplicado na área", ps("Get-Clipboard -Raw").strip() != pz2)
+    check("com o app pausado, nada entra nele", not any(i["text"] == pz2 for i in a.items()))
     a.c("clip-pause-off")
+    until(lambda: any(d["connected"] for d in a.status()["devices"]), 60, 1)
+    pz3 = f"retomado-win-{random.randrange(10**8)}"
+    b.cmd(f"clip-copy {pz3}")
+    check("retomado, volta a chegar", until(lambda: ps("Get-Clipboard -Raw").strip() == pz3, 30, 1))
     a.stop(); b.quit()
     t.finish()
 
