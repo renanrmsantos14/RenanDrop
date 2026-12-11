@@ -769,7 +769,7 @@ function openPrompt(ev) {
     openModal("pair",
       modal(`Parear com ${ev.peer_name}`,
         h("div", {}, h("div", { class: "code", text: code }), h("p", { class: "hint", text: "Confirme que este mesmo código aparece no outro aparelho. Se for diferente, cancele." }),
-          h("label", { class: "switch inline" }, clipSw, h("span", {}, h("span", { text: "Ligar a área de transferência" }), h("div", { class: "hint", text: "Textos, imagens e arquivos copiados passam a ser trocados com este aparelho, nos dois lados. Dá para desligar depois no cartão dele." })), h("span", { class: "tog", "aria-hidden": "true" }))),
+          h("label", { class: "switch inline" }, clipSw, h("span", {}, h("span", { text: "Ligar a área de transferência" }), h("div", { class: "hint", text: "Textos, imagens e arquivos copiados passam a ser trocados com este aparelho, nos dois lados. Dá para desligar depois no cartão dele." + (clipOn() ? "" : " Ela está desligada neste aparelho: a escolha vale quando voltar.") })), h("span", { class: "tog", "aria-hidden": "true" }))),
         [h("button", { class: "btn", text: "Cancelar", onclick: () => answer(false) }), h("button", { class: "btn primary", text: "É o mesmo código", onclick: () => answer(true) })]),
       () => answer(false));
   } else if (ev.type === "offer") {
