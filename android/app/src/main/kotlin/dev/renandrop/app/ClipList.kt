@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -223,7 +224,7 @@ class ClipPanel(
     private var emptyKey = ""
     private val thumbs = LruCache<String, Bitmap>(40)
 
-    private val typed = Runnable {
+    private val typed: Runnable = Runnable {
         val q = search.text.toString()
         if (q != query) {
             query = q
@@ -233,7 +234,7 @@ class ClipPanel(
     }
     private val pauseBtn = ui.button("Pausar", Ui.Kind.GHOST) { togglePause() }
     private val clearBtn = ui.button("Limpar", Ui.Kind.GHOST) { confirmClear { clearAll() } }
-    private val search = ui.input("Buscar copiados e arquivos").apply {
+    private val search: EditText = ui.input("Buscar copiados e arquivos").apply {
         contentDescription = "Buscar copiados e arquivos"
         imeOptions = EditorInfo.IME_ACTION_SEARCH
         addTextChangedListener(watcher { main.removeCallbacks(typed); main.postDelayed(typed, 250) })

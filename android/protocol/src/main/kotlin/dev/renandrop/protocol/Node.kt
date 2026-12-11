@@ -802,7 +802,8 @@ class Node private constructor(
             server.close()
         } catch (_: IOException) {
         }
-        for (s in liveSockets.toList()) {
+        // Sem cópia: toList() de um conjunto concorrente quebra se a última conexão fecha no meio.
+        for (s in liveSockets) {
             try {
                 s.close()
             } catch (_: IOException) {
