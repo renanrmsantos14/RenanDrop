@@ -56,9 +56,9 @@ class Cli:
     """renandrop-cli serve (JSON por linha). Aceita linhas que não são objeto (ex.: `peers`)."""
 
     def __init__(s, exe, name, port, profile, recv, clip=False):
-        args = [exe, "serve", "--profile", profile, "--port", str(port), "--name", name, "--recv", recv, "--no-discovery"]
-        if clip:
-            args.append("--clip")
+        args = [exe, "serve", "--profile", profile, "--port", str(port), "--name", name, "--recv", recv]
+        # Com a área aberta precisa da descoberta: é ela que repõe os endereços gravados por `remote`.
+        args.append("--clip" if clip else "--no-discovery")
         s.name = name
         s.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
                                **({"creationflags": 0x08000000} if os.name == "nt" else {}))
@@ -136,7 +136,7 @@ class App:
         s.log_path = os.path.join(OUT, logname or f"app-{name.replace(' ', '_')}.log")
         e = dict(os.environ, RENANDROP_LOG_FILE=s.log_path, **(env or {}))
         args = [exe, "--profile", profile, "--port", str(port), "--ctrl-port", str(ctrl_port), "--name", name,
-                "--recv", recv, "--no-integration", "--hidden", "--no-edge", "--no-discovery", *extra]
+                "--recv", recv, "--no-integration", "--hidden", "--no-edge", *extra]
         s.p = subprocess.Popen(args, env=e, **({"creationflags": 0x08000000} if os.name == "nt" else {}))
         procs.append(s.p)
         log(name, f"app pid {s.p.pid}")

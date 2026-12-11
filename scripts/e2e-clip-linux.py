@@ -83,7 +83,7 @@ def main():
     cd = t.Cli(CLI, "PC D", 47834, dirs["pd"], dirs["rd"])
     t.pair(cc, cd)
     c_id = cc.ready["id"]
-    ca.quit(); cb.quit(); cc.quit()
+    ca.quit(); cb.quit(); cc.quit(); cd.quit()
     log("--", "pareado")
 
     # 2) dois apps, um por display
