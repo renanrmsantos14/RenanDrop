@@ -12,7 +12,7 @@ use crate::session::{self, client_handshake, recv_msg, send_msg, Reader, Writer,
 use crate::store::{now_ms, Peer};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -121,26 +121,33 @@ const SKEW_MS: i64 = 5 * 60 * 1000;
 /// Memória (só deste processo, limitada) dos itens que não servem para este aparelho.
 #[derive(Default)]
 struct Refused {
-    set: HashSet<String>,
+    /// Id → hora da cópia recusada: só uma cópia mais nova é pedida de novo.
+    map: HashMap<String, i64>,
     order: VecDeque<String>,
 }
 
 impl Refused {
-    fn add(&mut self, id: &str) {
-        if self.set.insert(id.to_string()) {
-            self.order.push_back(id.to_string());
-            while self.order.len() > REFUSED_MAX {
-                if let Some(old) = self.order.pop_front() {
-                    self.set.remove(&old);
-                }
+    fn add(&mut self, id: &str, ts: i64) {
+        if let Some(t) = self.map.get_mut(id) {
+            *t = ts.max(*t);
+            return;
+        }
+        self.map.insert(id.to_string(), ts);
+        self.order.push_back(id.to_string());
+        while self.order.len() > REFUSED_MAX {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
             }
         }
     }
-    fn has(&self, id: &str) -> bool {
-        self.set.contains(id)
+    fn has(&self, id: &str, ts: i64) -> bool {
+        self.map.get(id).is_some_and(|t| ts <= *t)
+    }
+    fn contains(&self, id: &str) -> bool {
+        self.map.contains_key(id)
     }
     fn clear(&mut self) {
-        self.set.clear();
+        self.map.clear();
         self.order.clear();
     }
 }
@@ -394,24 +401,33 @@ impl Clip {
     fn purge(&self) {
         let _m = lock(&self.0.manut);
         let s = self.settings();
+        let now = now_ms();
         if let Ok((_, gone)) =
             self.0
                 .store
-                .purge_ids(now_ms(), s.retention_days, s.store_cap_mb * 1024 * 1024)
+                .purge_ids(now, s.retention_days, s.store_cap_mb * 1024 * 1024)
         {
             // Expulso por idade ou teto: pedir de volta só o faria voltar a ser expulso.
             let mut r = lock(&self.0.refused);
             for id in &gone {
-                r.add(id);
+                r.add(id, now);
             }
         }
     }
 
-    fn refuse(&self, id: &str) {
-        lock(&self.0.refused).add(id);
+    fn refuse(&self, id: &str, ts: i64) {
+        lock(&self.0.refused).add(id, ts);
     }
-    fn is_refused(&self, id: &str) -> bool {
-        lock(&self.0.refused).has(id)
+
+    /// Pedir um item do inventário do outro? (`ts` é o que veio da rede.)
+    fn wants(&self, id: &str, ts: i64) -> bool {
+        let top = now_ms().saturating_add(SKEW_MS);
+        if ts > top {
+            // Relógio do outro adiantado: a hora não diz nada. Só serve se nunca passou por aqui,
+            // senão voltaria a cada conexão, mesmo apagado.
+            return self.0.store.has_row(id).is_none() && !lock(&self.0.refused).contains(id);
+        }
+        !lock(&self.0.refused).has(id, ts) && self.needs(id, ts)
     }
 
     /// Traz o histórico do RenanClip antigo (`db` é o banco dele, que só é lido). Nada do que vem
@@ -614,10 +630,10 @@ impl Clip {
         }
     }
 
-    /// Pareamento novo ou refeito. `keep_off`: já era pareado e estava desligado por escolha.
-    pub(crate) fn peer_paired(&self, id: &str, keep_off: bool) {
+    /// Pareamento novo ou refeito: vale a escolha feita agora, e ligar conta do zero.
+    pub(crate) fn peer_paired(&self, id: &str, on: bool) {
         let r = match self.peer(id) {
-            Some(p) if !keep_off => self.switch_on(id, p.paired_at),
+            Some(p) if on => self.switch_on(id, p.paired_at),
             _ => self.set_device(id, false),
         };
         if let Err(e) = r {
@@ -1087,13 +1103,7 @@ impl Channel {
                 let ids: Vec<String> = items
                     .into_iter()
                     .take(INVENTORY * 2)
-                    .filter(|(id, ts)| {
-                        let ts = (*ts).min(now_ms().saturating_add(SKEW_MS));
-                        valid_code(id)
-                            && ts >= cutoff
-                            && !self.clip.is_refused(id)
-                            && self.clip.needs(id, ts)
-                    })
+                    .filter(|(id, ts)| valid_code(id) && *ts >= cutoff && self.clip.wants(id, *ts))
                     .map(|(id, _)| id)
                     .collect();
                 if !ids.is_empty() {
@@ -1129,9 +1139,12 @@ impl Channel {
         match meta.kind.as_str() {
             "text" => {
                 let Some(t) = meta.text.take() else { return };
+                if t.is_empty() || content_id("text", "", t.as_bytes()) != meta.id {
+                    return; // corrompido ou forjado: não diz nada sobre o item verdadeiro
+                }
                 if t.len() > MAX_TEXT {
-                    self.clip.refuse(&meta.id);
-                } else if !t.is_empty() && content_id("text", "", t.as_bytes()) == meta.id {
+                    self.clip.refuse(&meta.id, meta.ts);
+                } else {
                     self.clip.receive(&self.peer, meta, Payload::Text(t));
                 }
             }
@@ -1139,18 +1152,21 @@ impl Channel {
                 let wanted = if kind == "image" {
                     s.sync_images
                 } else {
-                    s.sync_files && safe_name(&meta.name)
+                    s.sync_files
                 };
-                let fits = usize::try_from(meta.size).is_ok_and(|n| n > 0 && n <= s.max_blob());
+                let size = usize::try_from(meta.size).unwrap_or(0);
+                if !wanted || size > s.max_blob() {
+                    self.clip.refuse(&meta.id, meta.ts); // mudar o ajuste faz esquecer
+                    return;
+                }
+                let name_ok = kind == "image" || safe_name(&meta.name);
                 let mime_ok = meta.mime.len() <= 127 && !meta.mime.chars().any(char::is_control);
-                if wanted && fits && mime_ok {
+                if size > 0 && name_ok && mime_ok {
                     *asm = Some(Assembly {
                         raw,
                         meta,
                         buf: Vec::new(),
                     });
-                } else {
-                    self.clip.refuse(&meta.id);
                 }
             }
             _ => {}
@@ -1167,6 +1183,7 @@ impl Channel {
         let payload = if image {
             if png_pixels(&buf).is_none_or(|n| n == 0 || n > MAX_PIXELS) {
                 log::warn!("área de transferência: imagem recusada (não é PNG ou passa de 50 MP)");
+                self.clip.refuse(&meta.id, meta.ts);
                 return;
             }
             Payload::Image { png: buf }
@@ -1281,15 +1298,17 @@ mod tests {
     #[test]
     fn recusados_sao_lembrados_com_limite_e_podem_ser_esquecidos() {
         let mut r = Refused::default();
-        r.add("a");
-        r.add("a");
-        assert!(r.has("a") && r.order.len() == 1);
+        r.add("a", 10);
+        r.add("a", 5);
+        assert!(r.has("a", 10) && r.order.len() == 1);
+        assert!(!r.has("a", 11), "copiado de novo depois da recusa");
         for i in 0..REFUSED_MAX + 10 {
-            r.add(&format!("x{i}"));
+            r.add(&format!("x{i}"), 1);
         }
-        assert_eq!(r.set.len(), REFUSED_MAX);
-        assert!(!r.has("a") && !r.has("x0") && r.has(&format!("x{}", REFUSED_MAX + 9)));
+        assert_eq!(r.map.len(), REFUSED_MAX);
+        assert!(!r.contains("a") && !r.contains("x0"));
+        assert!(r.has(&format!("x{}", REFUSED_MAX + 9), 1));
         r.clear();
-        assert!(!r.has("x20") && r.order.is_empty());
+        assert!(!r.contains("x20") && r.order.is_empty());
     }
 }

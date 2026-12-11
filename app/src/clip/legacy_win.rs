@@ -1,5 +1,5 @@
 //! Windows: a trava do RenanClip é um arquivo aberto sem compartilhamento; o Gerenciador de
-//! Reinicialização diz quem o usa sem abri-lo.
+//! Reinicialização diz quem o usa.
 
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -44,6 +44,13 @@ impl Drop for Sessao {
 }
 
 pub fn donos(trava: &Path) -> Result<Vec<Dono>, String> {
+    // A trava não deixa ninguém abrir o arquivo: se abriu (e fecha na hora), ninguém a segura.
+    // Só o contrário justifica a consulta cara, abaixo.
+    match std::fs::File::open(trava) {
+        Ok(_) => return Ok(vec![]),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(_) => {}
+    }
     let erro = |o: &str, n: u32| Err(format!("Gerenciador de Reinicialização, {o}: erro {n}"));
     let mut id = 0u32;
     let mut chave = [0u16; 33];

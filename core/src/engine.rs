@@ -812,11 +812,6 @@ impl Engine {
             Ok(Some(p)) => {
                 let id = hex::encode(p.id);
                 let want_clip = PAIR_CLIP.with(|c| c.replace(true));
-                let clip = self.clip();
-                // Par refeito de um aparelho que estava desligado: continua desligado.
-                let keep_off = clip
-                    .as_ref()
-                    .is_some_and(|c| self.inner.store.peer(&id).is_some() && !c.device_on(&id));
                 let _ = self.inner.store.add_peer(Peer {
                     id: id.clone(),
                     name: p.name.clone(),
@@ -825,8 +820,8 @@ impl Engine {
                     auto_accept: None,
                     can_browse: false,
                 });
-                if let Some(c) = clip {
-                    c.peer_paired(&id, keep_off || !want_clip);
+                if let Some(c) = self.clip() {
+                    c.peer_paired(&id, want_clip);
                 }
                 self.emit(Event::PairDone {
                     ok: true,

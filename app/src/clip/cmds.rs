@@ -116,13 +116,8 @@ pub fn clip_set_settings(patch: Value) -> Res<Value> {
                     .filter(|a| !a.is_empty())
                     .collect();
             }
-            if let Some(v) = patch
-                .get("hotkey")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-            {
-                s.hotkey = v.to_string();
+            if let Some(v) = patch.get("hotkey").and_then(Value::as_str) {
+                s.hotkey = v.trim().to_string(); // vazio = sem atalho
             }
         })
         .map_err(|e| e.to_string())?;

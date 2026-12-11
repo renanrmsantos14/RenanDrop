@@ -114,7 +114,8 @@ fn sensitive() -> bool {
     exclui || dword_zero("CanIncludeInClipboardHistory") || dword_zero("CanUploadToCloudClipboard")
 }
 
-/// O formato existe e o seu conteúdo é um DWORD 0.
+/// O formato existe e o seu conteúdo é um DWORD 0. Existe mas não deu para ler: conta como 0, para
+/// não guardar o que talvez fosse uma senha.
 fn dword_zero(name: &str) -> bool {
     // SAFETY: o handle de `GetClipboardData` pertence à área de transferência e só é usado com ela
     // aberta; `GlobalLock`/`GlobalUnlock` pareiam e o tamanho é conferido antes de ler.
@@ -132,16 +133,14 @@ fn dword_zero(name: &str) -> bool {
             std::thread::sleep(Duration::from_millis(10));
         }
         if !aberta {
-            return false;
+            return true;
         }
-        let mut zero = false;
+        let mut zero = true;
         let h = GetClipboardData(f);
         if !h.is_null() {
             let p = GlobalLock(h) as *const u8;
             if !p.is_null() {
-                if GlobalSize(h) >= 4 {
-                    zero = std::ptr::read_unaligned(p as *const u32) == 0;
-                }
+                zero = GlobalSize(h) < 4 || std::ptr::read_unaligned(p as *const u32) == 0;
                 GlobalUnlock(h);
             }
         }

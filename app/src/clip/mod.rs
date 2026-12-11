@@ -21,6 +21,7 @@ mod sys;
 use renandrop_core::clip::Event as ClipEvent;
 use renandrop_core::Engine;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, Once, OnceLock};
@@ -54,6 +55,20 @@ pub fn rt() -> Option<&'static Rt> {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Último item que o app pôs na área de transferência e se ele já foi apagado do histórico: o
+/// arquivo dele em `clip-recebidos` fica até outra coisa ser copiada, senão colar falharia.
+static NA_AREA: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+/// A área de transferência passou a ter este item (None = cópia de outro programa).
+fn na_area(id: Option<&str>) {
+    let antes = std::mem::replace(&mut *lock(&NA_AREA), id.map(|i| (i.to_string(), false)));
+    if let (Some((velho, true)), Some(r)) = (antes, rt()) {
+        if id != Some(velho.as_str()) {
+            board::remove_cached(&r.cache, &velho);
+        }
+    }
 }
 
 fn marker() -> Option<PathBuf> {
@@ -183,7 +198,10 @@ fn pump(rx: Receiver<ClipEvent>) {
                             c.mark_applied(&id);
                         }
                         match board::apply(&payload, &r.cache, &id) {
-                            Ok(()) => log::info!("clip: aplicado {id}"),
+                            Ok(()) => {
+                                na_area(Some(&id));
+                                log::info!("clip: aplicado {id}");
+                            }
                             Err(e) => log::warn!("clip: não apliquei {id}: {e}"),
                         }
                     }
@@ -194,6 +212,7 @@ fn pump(rx: Receiver<ClipEvent>) {
 
 /// Uma cópia feita por outro programa.
 fn on_change(kind: board::Kind, app: Option<String>, sensitive: bool, still: &dyn Fn() -> bool) {
+    na_area(None);
     let Some(r) = rt() else { return };
     let Some(clip) = r.engine.clip() else { return };
     let s = clip.settings();
@@ -235,7 +254,7 @@ fn register_hotkey_from_settings() {
     let _ = set_hotkey(&key);
 }
 
-/// Troca o atalho. Falhando, o anterior continua e o aviso fica no estado.
+/// Troca o atalho (vazio = sem atalho). Falhando, o anterior continua e o aviso fica no estado.
 pub fn set_hotkey(key: &str) -> Result<(), String> {
     let r = rt().ok_or("indisponível")?;
     let gs = r.app.global_shortcut();
@@ -245,6 +264,11 @@ pub fn set_hotkey(key: &str) -> Result<(), String> {
     }
     if let Some(o) = &old {
         let _ = gs.unregister(o.as_str());
+    }
+    if key.is_empty() {
+        *lock(&r.hotkey) = None;
+        *lock(&r.hotkey_warning) = None;
+        return Ok(());
     }
     let res = gs
         .on_shortcut(key, |app, _sc, ev| {
@@ -367,12 +391,20 @@ pub fn apply_item(id: &str) -> Result<(), String> {
     let payload = clip.payload(id).ok_or("item não encontrado")?;
     clip.mark_applied(id);
     board::apply(&payload, &r.cache, id)?;
+    na_area(Some(id));
     clip.touch(id);
     Ok(())
 }
 
-/// O item foi apagado: some também o arquivo que ele deixou em `clip-recebidos`.
+/// O item foi apagado: some também o arquivo que ele deixou em `clip-recebidos` (se for o que
+/// está na área de transferência, só quando sair dela).
 pub fn forget_cached(id: &str) {
+    if let Some((atual, apagado)) = lock(&NA_AREA).as_mut() {
+        if atual.as_str() == id {
+            *apagado = true;
+            return;
+        }
+    }
     if let Some(r) = rt() {
         board::remove_cached(&r.cache, id);
     }
@@ -383,7 +415,11 @@ pub fn forget_cleared() {
     let Some(r) = rt() else { return };
     let Some(c) = r.engine.clip() else { return };
     if let Ok(v) = c.history("", Some("file"), 1_000_000) {
-        let keep = v.into_iter().map(|i| i.id).collect();
+        let mut keep: HashSet<String> = v.into_iter().map(|i| i.id).collect();
+        if let Some((atual, apagado)) = lock(&NA_AREA).as_mut() {
+            *apagado = !keep.contains(atual.as_str());
+            keep.insert(atual.clone());
+        }
         board::keep_only_cached(&r.cache, &keep);
     }
 }

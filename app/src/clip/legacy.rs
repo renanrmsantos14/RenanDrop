@@ -1,7 +1,6 @@
 //! Fim do RenanClip antigo: percebe quando ele está aberto (a área de transferência daqui fica em
 //! espera) e, só com o clique do dono, encerra-o, traz o histórico e o tira do início automático.
-//! O processo é achado pela trava que ele segura (`renanclip.lock`), nunca pelo nome, e o arquivo
-//! da trava nunca é aberto.
+//! O processo é achado pela trava que ele segura (`renanclip.lock`), nunca pelo nome.
 
 use super::{emit, lock, rt};
 use renandrop_core::clip::Imported;
@@ -21,10 +20,9 @@ mod so;
 #[path = "legacy_other.rs"]
 mod so;
 
-/// Olhada com o RenanClip aberto (para perceber que fechou) e, mais espaçada, com ele fechado:
-/// cada olhada com a trava presente abre uma sessão do Gerenciador de Reinicialização.
+/// De quanto em quanto tempo olha se o RenanClip está aberto, mesmo depois de trazer o histórico:
+/// quem volta a ele põe a área daqui em espera. Com ele fechado a olhada é barata (`so::donos`).
 const VIGIA: Duration = Duration::from_secs(5);
-const VIGIA_LIVRE: Duration = Duration::from_secs(30);
 const ESPERA_FECHAR: Duration = Duration::from_secs(10);
 const ESPERA_ABRIR: Duration = Duration::from_secs(8);
 
@@ -86,16 +84,7 @@ pub fn start() {
     let _ = std::thread::Builder::new()
         .name("clip-legado".into())
         .spawn(|| loop {
-            // Depois de trazer o histórico não há mais o que vigiar.
-            let Some(espera) = estado(|e| match (e.importado, e.preso) {
-                (true, _) => None,
-                (false, true) => Some(VIGIA),
-                (false, false) => Some(VIGIA_LIVRE),
-            }) else {
-                log::info!("clip: histórico do RenanClip já trazido; parei de vigiá-lo");
-                break;
-            };
-            std::thread::sleep(espera);
+            std::thread::sleep(VIGIA);
             olhar();
         });
 }
