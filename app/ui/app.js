@@ -430,6 +430,7 @@ const clipOn = () => !["off", "error"].includes(CLIP.state?.state);
 
 async function fetchClipState() {
   try { CLIP.state = await invoke("clip_state"); } catch (e) { CLIP.state = { state: "error", error: String(e), devices: [] }; }
+  trackLegacy();
   raf(renderPeers); raf(renderRecent);
 }
 async function fetchClip() {
@@ -455,7 +456,7 @@ const retryClip = async () => {
 
 const isToday = (ms) => { const f = (d) => new Intl.DateTimeFormat("pt-BR", { timeZone: SP, dateStyle: "short" }).format(d); return f(new Date(ms)) === f(new Date()); };
 const fmtWhen = (ms) => (isToday(ms) ? new Intl.DateTimeFormat("pt-BR", { timeZone: SP, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms)) : fmtShort(ms));
-const originName = (o) => (!o || o === S.snap.id ? "Este aparelho" : S.snap.peers.find((p) => p.id === o)?.name || o);
+const originName = (o) => (!o || o === S.snap.id ? "Este aparelho" : S.snap.peers.find((p) => p.id === o)?.name || (/^[0-9a-f]{16,}$/i.test(o) ? "Outro aparelho" : o));
 
 /** Linhas em ordem: transferências em andamento, fixados, depois por hora. */
 function buildRows() {
@@ -575,8 +576,11 @@ function renderNotices() {
   if (st) {
     if (st.state === "error") out.push(noticeBox("bad", `A área de transferência não abriu: ${(st.error || "erro desconhecido").replace(/[.\s]+$/, "")}. O envio de arquivos segue funcionando.`, h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
     else if (st.state === "off") out.push(noticeBox("warn", "A área de transferência está desligada.", h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
-    else if (st.state === "standby") out.push(noticeBox("warn", "Em espera: o RenanClip antigo está aberto. Feche-o para a área de transferência voltar; o envio de arquivos segue normal."));
+    else if (st.state === "standby" && !st.legacy?.step) out.push(noticeBox("warn", "Em espera: o RenanClip antigo está aberto. A área de transferência volta quando ele fechar; o envio de arquivos segue normal.", st.legacy?.found ? legacyBtn() : null));
     else if (st.state === "paused") out.push(noticeBox("warn", "Pausada: nada é copiado, enviado nem recebido. Use Retomar para voltar."));
+    const lg = st.legacy;
+    if (lg?.step) out.push(noticeBox("warn", LEGACY_STEPS[lg.step] || "Trazendo o histórico do RenanClip…", h("button", { class: "btn small", text: "Acompanhar", onclick: openLegacyProgress })));
+    else if (lg?.found && !lg.imported && ["active", "paused"].includes(st.state)) out.push(noticeBox("warn", "O RenanClip antigo está instalado neste PC. O histórico dele pode vir para cá.", legacyBtn()));
     if (st.warning) out.push(noticeBox("warn", st.warning));
     if (st.hotkey_warning) out.push(noticeBox("warn", `Atalho ${st.hotkey || ""} não registrado: ${st.hotkey_warning}`, h("button", { class: "btn small", text: "Mudar", onclick: openSettings })));
   }
@@ -588,6 +592,81 @@ async function togglePause() {
   if ((await call("clip_set_paused", { paused: next })) === undefined && clipOn()) return;
   fetchClipState();
 }
+
+/* RenanClip antigo: trazer o histórico e encerrá-lo */
+const LEGACY_STEPS = { encerrando: "Encerrando o RenanClip…", copiando: "Copiando o histórico…", conferindo: "Conferindo a cópia…", importando: "Trazendo os itens…", inicio: "Tirando do início automático…" };
+let legacyStep = null, legacyNode = null;
+const legacyBtn = () => h("button", { class: "btn small primary", text: "Trazer histórico e encerrar o RenanClip", onclick: askLegacy });
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function askLegacy() {
+  const close = () => closeModal("legacy");
+  openModal("legacy",
+    modal("Trazer o histórico e encerrar o RenanClip?",
+      h("ol", { class: "steps" },
+        h("li", { text: "O RenanClip é encerrado, se estiver aberto." }),
+        h("li", { text: "Textos, imagens, arquivos e fixados são copiados para cá. O histórico original não muda, e nada do que vem é enviado a outros aparelhos." }),
+        h("li", { text: "O RenanClip deixa de abrir com o sistema. Dá para desfazer nas Configurações." }),
+        h("li", { text: "Se algo falhar, nada entra aqui e o RenanClip é reaberto." })),
+      [h("button", { class: "btn", text: "Cancelar", onclick: close }), h("button", { class: "btn primary", text: "Trazer e encerrar", onclick: startLegacy })]),
+    close);
+}
+async function startLegacy() {
+  closeModal("legacy");
+  if ((await call("clip_legacy_import")) === undefined) return;
+  // Pode ter acabado antes desta leitura: o resultado aparece do mesmo jeito.
+  legacyStep = legacyStep || "encerrando";
+  await fetchClipState();
+  if (CLIP.state?.legacy?.step) openLegacyProgress();
+}
+function openLegacyProgress() {
+  const steps = Object.keys(LEGACY_STEPS);
+  const text = h("p", { role: "status" });
+  const fillBar = h("i");
+  const close = () => { legacyNode = null; closeModal("legacy"); };
+  legacyNode = { update: (s) => { text.textContent = LEGACY_STEPS[s] || ""; fillBar.style.width = `${((steps.indexOf(s) + 1) / steps.length) * 90}%`; } };
+  legacyNode.update(CLIP.state?.legacy?.step);
+  openModal("legacy", modal("Trazendo o histórico do RenanClip",
+    h("div", {}, text, h("div", { class: "bar" }, fillBar), h("p", { class: "hint", text: "Pode fechar esta janela: o trabalho continua." })),
+    [h("button", { class: "btn", text: "Fechar", onclick: close })]), close);
+}
+/** Chamado a cada leitura do estado: acompanha o andamento e mostra o resultado uma vez. */
+function trackLegacy() {
+  const lg = CLIP.state?.legacy;
+  if (!lg) return;
+  const was = legacyStep;
+  legacyStep = lg.step;
+  if (lg.step) { legacyNode?.update(lg.step); return; }
+  if (!was) return;
+  legacyNode = null;
+  if (lg.error) showLegacyError(lg.error);
+  else if (lg.result) { fetchClip(); showLegacyResult(lg); }
+}
+function showLegacyResult(lg) {
+  const r = lg.result, close = () => closeModal("legacy");
+  const parts = [count(r.trazidos, "item veio", "itens vieram"), count(r.fixados, "fixado", "fixados")];
+  if (r.existentes) parts.push(count(r.existentes, "já estava aqui ou já tinha vindo", "já estavam aqui ou já tinham vindo"));
+  openModal("legacy", modal("Histórico do RenanClip trazido",
+    h("div", {}, h("p", { text: `${parts.join(", ")}.` }),
+      lg.warning ? noticeBox("warn", lg.warning) : h("p", { class: "hint", text: "O RenanClip foi encerrado e não abre mais com o sistema. O histórico original continua no lugar." })),
+    [lg.can_undo ? h("button", { class: "btn", text: "Voltar ao início automático", onclick: () => { close(); undoLegacy(); } }) : null,
+      h("button", { class: "btn primary", text: "Pronto", onclick: close })]), close);
+}
+function showLegacyError(msg) {
+  const close = () => closeModal("legacy");
+  openModal("legacy", modal("O histórico não veio", h("p", { role: "alert", text: msg }),
+    [h("button", { class: "btn", text: "Fechar", onclick: close }), h("button", { class: "btn primary", text: "Tentar de novo", onclick: startLegacy })]), close);
+}
+async function undoLegacy() {
+  if ((await call("clip_legacy_undo")) === undefined) return;
+  toast("O RenanClip volta a abrir com o sistema");
+  await fetchClipState();
+  if (S.drawer) drawDrawer();
+}
+/** Nas Configurações: o caminho de volta do início automático. */
+const legacyUndoBlock = () => CLIP.state?.legacy?.can_undo ? h("div", { class: "field" }, h("span", { class: "label", text: "RenanClip antigo" }),
+  h("button", { class: "btn", text: "Voltar ao início automático", onclick: undoLegacy }),
+  h("p", { class: "hint", text: "O RenanClip saiu do início automático quando o histórico veio. Com os dois abertos, a área de transferência daqui fica em espera." })) : null;
 
 function emptyBox() {
   const q = CLIP.q.trim();
@@ -982,6 +1061,7 @@ function drawDrawer() {
         h("p", { class: "hint", text: "Mais conexões aproveitam melhor a rede; 4 serve para a maioria." })),
       sharedBlock(),
       clipBlock(d),
+      legacyUndoBlock(),
       updateBlock(),
       h("div", { class: "field" }, h("span", { class: "label", text: "Sair" }),
         h("button", { class: "btn danger", text: "Encerrar o RenanDrop", onclick: () => call("quit") }),

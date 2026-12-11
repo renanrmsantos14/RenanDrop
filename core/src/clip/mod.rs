@@ -3,11 +3,13 @@
 
 pub mod devices;
 pub mod engine;
+pub mod legacy;
 pub mod proto;
 pub mod settings;
 pub mod store;
 
 pub use engine::{Clip, DeviceView, Status};
+pub use legacy::Imported;
 pub use proto::{Event, LocalCopy, Payload};
 pub use settings::Settings;
 pub use store::Item;

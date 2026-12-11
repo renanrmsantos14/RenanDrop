@@ -2,6 +2,7 @@
 //! aparelho está pareado e ligado (`allowed`); a fila de um canal guarda só ids, nunca conteúdo.
 
 use super::devices::{valid_code, Devices, Entry, Loaded};
+use super::legacy::{self, Imported};
 use super::lock;
 use super::proto::*;
 use super::settings::Settings;
@@ -13,6 +14,7 @@ use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -26,6 +28,8 @@ const SILENCE: Duration = Duration::from_secs(45);
 const STEADY: Duration = Duration::from_secs(30);
 /// Quanto tempo um conteúdo aplicado aqui é reconhecido como eco.
 const ECHO: Duration = Duration::from_secs(4);
+/// Pasta (dentro de `clip/`) onde a cópia do histórico do RenanClip é conferida.
+const IMPORTANDO: &str = "importando";
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct DeviceView {
@@ -83,12 +87,15 @@ struct Dial {
     busy: bool,
 }
 
-// Ordem das travas: conns → (list | settings) → banco. Nunca o contrário.
+// Ordem das travas: conns → manut → (list | settings) → banco. Nunca o contrário.
 struct Inner {
     eng: Engine,
     me: String,
     store: Store,
     settings: Mutex<Settings>,
+    /// Limpeza, troca de ajustes e importação, uma de cada vez: a limpeza nunca roda no meio de
+    /// uma importação nem com ajustes de antes dela.
+    manut: Mutex<()>,
     list: Mutex<Devices>,
     conns: Mutex<HashMap<String, Conn>>,
     dials: Mutex<HashMap<String, Dial>>,
@@ -121,6 +128,8 @@ impl Clip {
         let dir = eng.store().dir.join("clip");
         std::fs::create_dir_all(&dir).with_context(|| format!("criando {}", dir.display()))?;
         let store = Store::open(&dir.join("historico.db")).context("abrindo o histórico")?;
+        // Cópia do RenanClip que sobrou de uma importação interrompida.
+        let _ = std::fs::remove_dir_all(dir.join(IMPORTANDO));
         // Ajustes ilegíveis: pausada, até alguém conferir.
         let settings = match store.setting("settings") {
             None => Settings::default(),
@@ -158,6 +167,7 @@ impl Clip {
             eng,
             store,
             settings: Mutex::new(settings),
+            manut: Mutex::new(()),
             list: Mutex::new(list),
             conns: Mutex::new(HashMap::new()),
             dials: Mutex::new(HashMap::new()),
@@ -347,11 +357,46 @@ impl Clip {
     }
 
     fn purge(&self) {
+        let _m = lock(&self.0.manut);
         let s = self.settings();
         let _ = self
             .0
             .store
             .purge(now_ms(), s.retention_days, s.store_cap_mb * 1024 * 1024);
+    }
+
+    /// Traz o histórico do RenanClip antigo (`db` é o banco dele, que só é lido). Nada do que vem
+    /// é enviado a outro aparelho. `passo` é chamado antes de cada fase ("conferindo",
+    /// "importando") e, devolvendo erro, desiste sem mudar nada.
+    pub fn import_legacy(&self, db: &Path, passo: &dyn Fn(&str) -> Result<()>) -> Result<Imported> {
+        let area = self.0.eng.store().dir.join("clip").join(IMPORTANDO);
+        let r: Result<Imported> = (|| {
+            let copia = legacy::copiar(db, &area)?;
+            passo("conferindo")?;
+            legacy::conferir(&copia)?;
+            passo("importando")?;
+            let _m = lock(&self.0.manut);
+            let atual = self.settings();
+            let (res, novos) = self.0.store.import(&copia, &self.0.me, &atual, now_ms())?;
+            if let Some(s) = novos {
+                *lock(&self.0.settings) = s;
+            }
+            Ok(res)
+        })();
+        if let Err(e) = std::fs::remove_dir_all(&area) {
+            if area.exists() {
+                log::warn!("área de transferência: sobrou a cópia do RenanClip: {e}");
+            }
+        }
+        if r.is_ok() {
+            self.emit(Event::History);
+            self.emit(Event::State);
+        }
+        r
+    }
+    /// O histórico do RenanClip já foi trazido alguma vez.
+    pub fn legacy_imported(&self) -> bool {
+        self.0.store.setting(legacy::MARCA).is_some()
     }
 
     // ---------- ajustes e estado ----------
@@ -361,6 +406,7 @@ impl Clip {
     }
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let (s, resumed, saved) = {
+            let _m = lock(&self.0.manut);
             let mut g = lock(&self.0.settings);
             let mut s = g.clone();
             f(&mut s);

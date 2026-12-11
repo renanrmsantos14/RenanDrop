@@ -45,8 +45,18 @@ const mfold = (v) => String(v || "").normalize("NFD").replace(/\p{M}/gu, "").toL
 let paused = cs === "paused";
 let devOn = { p1: true, p2: true, p3: false };
 const clipSettings = { retention_days: 7, paused: false, ignored_apps: ["keepass", "bitwarden"], sync_images: true, sync_files: true, max_blob_mb: 50, store_cap_mb: 500, hotkey: "Ctrl+Alt+V", auto_paste: true, ocr_images: true };
+// ?legacy=found|running|busy|done|error (RenanClip antigo)
+let lg = q.get("legacy");
+const lgBusy = () => lg === "busy";
+const legacy = () => lg && ({
+  found: true, running: lg === "running", imported: lg === "done", step: lgBusy() ? "importando" : null,
+  result: lg === "done" ? { achados: 214, trazidos: 208, existentes: 6, fixados: 12, lapides: 31, ajustes: true } : null,
+  error: lg === "error" ? "Nada foi alterado: o histórico do RenanClip está danificado. O RenanClip foi reaberto." : null,
+  warning: null, can_undo: lg === "done",
+});
 const clipState = () => ({
-  state: cs === "active" || cs === "paused" ? (paused ? "paused" : "active") : cs,
+  legacy: legacy() || null,
+  state: lg === "running" || lgBusy() ? "standby" : cs === "active" || cs === "paused" ? (paused ? "paused" : "active") : cs,
   error: cs === "error" ? "O banco da área de transferência não abriu (a última subida não terminou)." : null,
   warning: q.get("warn") === "1" ? "A lista de aparelhos ligados não pôde ser lida: ninguém está ligado até você ligar de novo." : null,
   hotkey_warning: q.get("hk") === "1" ? "outro programa já usa esse atalho." : null,
@@ -75,6 +85,13 @@ const clipCmd = (cmd, a) => {
     case "clip_set_paused": paused = a.paused; return null;
     case "clip_device": devOn[a.id] = a.on; return null;
     case "clip_retry": return null;
+    case "clip_legacy_undo": lg = null; return null;
+    case "clip_legacy_import": {
+      const fim = q.get("legacy") === "error" ? "error" : "done";
+      lg = "busy";
+      if (q.get("legacy") !== "busy") setTimeout(() => { lg = fim; window.__emit({ type: "clip_state" }); }, q.get("slow") === "1" ? 6e4 : 400);
+      return null;
+    }
   }
   return undefined;
 };

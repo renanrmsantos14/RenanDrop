@@ -91,6 +91,9 @@ jobs:
         run: |
           mkdir -p e2e-out
           python3 scripts/e2e-clip-linux.py target/debug e2e-out
+      - name: Histórico do RenanClip antigo
+        if: ${{ !cancelled() }}
+        run: python3 scripts/e2e-clip-legado.py target/debug e2e-out/legado
       - name: Publicar logs e print
         if: always()
         uses: actions/upload-artifact@v4
@@ -118,6 +121,9 @@ jobs:
           New-Item -ItemType Directory -Force e2e-bin | Out-Null
           Copy-Item target/debug/renandrop.exe, target/debug/renandrop-cli.exe e2e-bin/
           python scripts/e2e-clip-windows.py e2e-bin e2e-out
+      - name: Histórico do RenanClip antigo
+        if: ${{ !cancelled() }}
+        run: python scripts/e2e-clip-legado.py e2e-bin e2e-out/legado
       - name: Publicar logs
         if: always()
         uses: actions/upload-artifact@v4

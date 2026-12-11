@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS items(
 CREATE INDEX IF NOT EXISTS items_ts ON items(deleted, pinned, ts);
 CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS importados(id TEXT PRIMARY KEY);
 ";
 
 impl Store {
@@ -137,6 +138,17 @@ impl Store {
 
     fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Traz o histórico do RenanClip de uma cópia já conferida (`legacy::conferir`).
+    pub(crate) fn import(
+        &self,
+        copia: &Path,
+        me: &str,
+        atual: &super::settings::Settings,
+        now: i64,
+    ) -> Result<(super::legacy::Imported, Option<super::settings::Settings>)> {
+        super::legacy::importar(&mut self.c(), copia, me, atual, now)
     }
 
     // ---------- configurações ----------

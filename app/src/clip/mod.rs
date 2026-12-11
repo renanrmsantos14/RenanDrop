@@ -4,6 +4,7 @@
 
 mod board;
 pub mod cmds;
+mod legacy;
 mod ocr;
 pub mod popup;
 
@@ -82,6 +83,7 @@ pub fn start(app: &AppHandle, engine: Engine, profile: PathBuf) {
         tray: Mutex::new(None),
     });
     let Some(r) = rt() else { return };
+    legacy::start();
     register_hotkey_from_settings();
     let Some(m) = marker() else { return };
     if m.exists() {
@@ -117,11 +119,13 @@ fn open_now() {
         log::warn!("clip: queda simulada (teste)");
         std::process::abort();
     }
-    match r.engine.open_clip(false) {
+    // Com o RenanClip aberto, a área já nasce em espera.
+    match r.engine.open_clip(legacy::em_espera()) {
         Ok((clip, rx)) => {
             *lock(&r.reason) = None;
             let _ = set_hotkey(&clip.settings().hotkey);
             pump(rx);
+            legacy::area_abriu();
             WATCH.call_once(|| sys::watch(on_change));
             ocr::start(r.engine.clone());
             let (cache, days) = (
@@ -279,9 +283,24 @@ pub fn set_tray_item(item: CheckMenuItem<Wry>) {
 pub fn sync_tray() {
     let Some(r) = rt() else { return };
     let paused = r.engine.clip().is_some_and(|c| c.settings().paused);
-    if let Some(i) = &*lock(&r.tray) {
-        let _ = i.set_checked(paused);
-        let _ = i.set_enabled(r.engine.clip().is_some());
+    let espera = legacy::em_espera();
+    // Copiado para fora da trava: mexer no menu espera a thread principal.
+    let item = lock(&r.tray).clone();
+    if let Some(i) = item {
+        let _ = i.set_text(match espera {
+            true if legacy::aberto() => "Em espera: RenanClip aberto",
+            true => "Em espera: trazendo o histórico",
+            false => "Pausar área de transferência",
+        });
+        let _ = i.set_checked(paused && !espera);
+        let _ = i.set_enabled(r.engine.clip().is_some() && !espera);
+    }
+    if let Some(t) = r.app.tray_by_id("main") {
+        let _ = t.set_tooltip(Some(if espera {
+            "RenanDrop: área de transferência em espera"
+        } else {
+            "RenanDrop"
+        }));
     }
 }
 
@@ -302,7 +321,8 @@ pub fn toggle_pause() {
 pub fn state() -> Value {
     let Some(r) = rt() else {
         return json!({"state":"off","error":null,"warning":null,"hotkey_warning":null,
-            "paused":false,"devices":[],"ocr":{"enabled":false,"available":false},"hotkey":""});
+            "paused":false,"devices":[],"ocr":{"enabled":false,"available":false},"hotkey":"",
+            "legacy":null});
     };
     let clip = r.engine.clip();
     let mut st = r.engine.clip_status();
@@ -318,7 +338,8 @@ pub fn state() -> Value {
         "state": st.state,
         "error": st.error,
         "warning": st.warning,
-        "hotkey_warning": lock(&r.hotkey_warning).clone(),
+        // Em espera, quem segura o atalho é o RenanClip; volta a ser tentado ao sair dela.
+        "hotkey_warning": lock(&r.hotkey_warning).clone().filter(|_| st.state != "standby"),
         "paused": s.as_ref().is_some_and(|s| s.paused),
         "devices": clip.as_ref().map(|c| c.devices()).unwrap_or_default(),
         "ocr": {
@@ -326,6 +347,7 @@ pub fn state() -> Value {
             "available": ocr::available(),
         },
         "hotkey": s.map(|s| s.hotkey).unwrap_or_default(),
+        "legacy": legacy::view(),
     })
 }
 
@@ -372,6 +394,18 @@ pub fn control(cmd: &str) -> Value {
             }
             json!({"ok": true})
         }
-        _ => json!({"ok": false, "error": "comando desconhecido"}),
+        "clip-legacy-import" => resposta(legacy::importar()),
+        "clip-legacy-undo" => resposta(legacy::desfazer()),
+        _ => match cmd.strip_prefix("clip-delete:") {
+            Some(id) => resposta(match rt().and_then(|r| r.engine.clip()) {
+                Some(c) => c.delete(id).map_err(|e| e.to_string()),
+                None => Err("área de transferência desligada".into()),
+            }),
+            None => json!({"ok": false, "error": "comando desconhecido"}),
+        },
     }
+}
+
+fn resposta(r: Result<(), String>) -> Value {
+    json!({"ok": r.is_ok(), "error": r.err()})
 }

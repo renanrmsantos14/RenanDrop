@@ -148,3 +148,16 @@ pub fn clip_device(id: String, on: bool) -> Res<()> {
 pub fn clip_retry() -> Res<()> {
     super::retry()
 }
+
+/// Encerra o RenanClip antigo e traz o histórico dele. O andamento vem em `clip_state().legacy`.
+/// Fora da thread principal: mexe na bandeja e no atalho.
+#[tauri::command(async)]
+pub fn clip_legacy_import() -> Res<()> {
+    super::legacy::importar()
+}
+
+/// Devolve o RenanClip ao início automático.
+#[tauri::command(async)]
+pub fn clip_legacy_undo() -> Res<()> {
+    super::legacy::desfazer()
+}

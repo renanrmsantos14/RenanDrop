@@ -782,6 +782,8 @@ fn main() {
             clip::cmds::clip_set_paused,
             clip::cmds::clip_device,
             clip::cmds::clip_retry,
+            clip::cmds::clip_legacy_import,
+            clip::cmds::clip_legacy_undo,
             check_update,
             install_update,
             pick_paths,
@@ -896,5 +898,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
+    // O aviso de espera pode ter surgido antes do ícone.
+    clip::sync_tray();
     Ok(())
 }
