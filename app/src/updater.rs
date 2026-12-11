@@ -513,7 +513,18 @@ mod tests {
             ]
             .map(String::from)
             .to_vec();
-            relaunch(&sh, &orig, true).unwrap();
+            // ETXTBSY ("Text file busy"): outro teste em paralelo faz fork enquanto o script acabou de
+            // ser escrito e herda o descritor aberto para escrita; o exec só funciona quando ele fecha.
+            // O erro é do próprio teste (não do relaunch): tenta de novo por até ~5 s.
+            let mut r = relaunch(&sh, &orig, true);
+            for _ in 0..100 {
+                if !matches!(&r, Err(e) if e.raw_os_error() == Some(26)) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                r = relaunch(&sh, &orig, true);
+            }
+            r.unwrap();
             for _ in 0..50 {
                 if saida.exists() {
                     break;

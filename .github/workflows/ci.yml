@@ -67,3 +67,61 @@ jobs:
           name: windows-e2e
           path: e2e-out/
           if-no-files-found: warn
+
+  # Área de transferência no Linux: dois apps em dois Xvfb, pareados; xclip copia em A e lê em B.
+  # Prova texto e imagem, eco, pausa, OCR, lista rápida pelo atalho (print) e a subida que morre.
+  clip-linux-e2e:
+    name: área de transferência (Linux, dois displays)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libxdo-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            xvfb xclip xdotool imagemagick tesseract-ocr tesseract-ocr-eng tesseract-ocr-por \
+            python3-pil fonts-dejavu-core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build (renandrop, renandrop-cli)
+        run: cargo build -p renandrop -p renandrop-core --bins --locked
+      - name: Teste ponta a ponta
+        run: |
+          mkdir -p e2e-out
+          python3 scripts/e2e-clip-linux.py target/debug e2e-out
+      - name: Publicar logs e print
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-linux-e2e
+          path: e2e-out/
+          if-no-files-found: warn
+
+  # Área de transferência no Windows: a área é única por sessão, então um lado é o app e o outro o
+  # renandrop-cli com --clip. Texto e imagem nos dois sentidos, sem eco e pausa.
+  clip-windows-e2e:
+    name: área de transferência (Windows, app e CLI)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build (renandrop, renandrop-cli)
+        run: cargo build -p renandrop -p renandrop-core --bins --locked
+      - name: Teste ponta a ponta
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force e2e-out | Out-Null
+          New-Item -ItemType Directory -Force e2e-bin | Out-Null
+          Copy-Item target/debug/renandrop.exe, target/debug/renandrop-cli.exe e2e-bin/
+          python scripts/e2e-clip-windows.py e2e-bin e2e-out
+      - name: Publicar logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-windows-e2e
+          path: e2e-out/
+          if-no-files-found: warn

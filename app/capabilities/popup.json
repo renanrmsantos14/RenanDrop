@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "popup",
+  "description": "Permissões da lista rápida da área de transferência",
+  "windows": ["popup"],
+  "permissions": ["core:default"]
+}
