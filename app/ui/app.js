@@ -586,13 +586,19 @@ function historyRow(e) {
 function noticeBox(kind, text, ...btns) {
   return h("div", { class: "notice " + kind, role: kind === "bad" ? "alert" : "status" }, icon(kind === "info" ? "down" : "alert"), h("span", { class: "grow", text }), btns);
 }
-function renderNotices() {
-  const st = CLIP.state;
+// No topo, e não com os outros avisos: abaixo da grade de aparelhos ele nasceria fora da tela.
+function renderUpdateNotice() {
   const out = [];
   const u = upd();
   if (u.state === "available") out.push(noticeBox("info", `Versão ${u.version} disponível.`, h("button", { class: "btn small primary", text: "Atualizar", title: "Baixa, confere a assinatura e reinicia o RenanDrop", onclick: installNow })));
   else if (u.state === "installing") out.push(noticeBox("info", "Baixando a atualização… o RenanDrop reinicia sozinho."));
   else if (u.state === "error" && installAsked) out.push(noticeBox("bad", u.message, h("button", { class: "btn small", text: "Tentar de novo", onclick: retryUpdate })));
+  keepFocus($("update-notice"), () => fill($("update-notice"), out));
+}
+function renderNotices() {
+  renderUpdateNotice();
+  const st = CLIP.state;
+  const out = [];
   if (st) {
     if (st.state === "error") out.push(noticeBox("bad", `A área de transferência não abriu: ${(st.error || "erro desconhecido").replace(/[.\s]+$/, "")}. O envio de arquivos segue funcionando.`, h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
     else if (st.state === "off") out.push(noticeBox("warn", "A área de transferência está desligada.", h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
