@@ -1,13 +1,13 @@
 # Unificar RenanClip no RenanDrop
 
 - Nível: 3 (migra o histórico real do RenanClip e muda quem recebe a área de transferência)
-- Etapa: 4 de 7 Go
-- Próximo passo: card do Go · Renan
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefa 1 · sozinho
 - Branch e PR: feat/unificar-renanclip · ainda não
 - Protótipo: C, lista única com filtro (Tudo, Copiados, Arquivos)
-- Go: pendente
+- Go: 11/12/2026 10:32, Renan (construção até o PR; ações críticas com card próprio)
 - PROD: ainda não
-- Atualizado: 11/12/2026 10:28
+- Atualizado: 11/12/2026 10:32
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -16,6 +16,7 @@
 | 11/12/2026 | Nome do app: RenanDrop | Mantém nome, ícone e autoupdate | Renan |
 | 11/12/2026 | Área de transferência ligada em todos os aparelhos já pareados no RenanDrop, com chave por aparelho para desligar | Funcionar sem configurar; risco (tudo que se copia vai a todos) apresentado e aceito | Renan |
 | 11/12/2026 | Provado o app novo, o RenanClip antigo é encerrado e sai do início automático no PC; histórico e repositório ficam | Caminho de volta | Renan |
+| 11/12/2026 | Aparelho pareado no futuro também começa com a área de transferência ligada | Escolha no card do Go; risco de vazar cópia a quem só troca arquivo apresentado | Renan |
 
 ## Levantamento
 - O RenanDrop já tem sessão cifrada entre pareados, descoberta, endereço e tailnet. A área de transferência entra como um canal dessa sessão; some a segunda porta e o segundo pareamento.
