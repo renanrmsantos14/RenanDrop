@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Área de transferência</title>
+<link rel="stylesheet" href="../../app/ui/style.css">
+<link rel="stylesheet" href="../../app/ui/clip-popup.css">
+</head>
+<body>
+<main class="qp" aria-label="Área de transferência">
+  <header class="qp-head">
+    <input id="q" type="search" placeholder="Buscar no histórico" autocomplete="off" spellcheck="false" aria-label="Buscar">
+  </header>
+  <ul id="list" class="qp-list" role="listbox" aria-label="Itens copiados"></ul>
+  <p id="empty" class="qp-empty hint" hidden>Nada por aqui ainda.</p>
+  <footer class="qp-foot hint">
+    <span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>
+    <span><kbd>Enter</kbd> ou <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> colar</span>
+    <span><kbd>Shift</kbd>+<kbd>Enter</kbd> só copiar</span>
+    <span><kbd>Ctrl</kbd>+<kbd>P</kbd> fixar</span>
+    <span><kbd>Del</kbd> apagar</span>
+    <span><kbd>Esc</kbd> fechar</span>
+  </footer>
+</main>
+<script src="mock.js"></script>
+<script src="../../app/ui/hl.js"></script>
+<script src="../../app/ui/clip-popup.js"></script>
+</body>
+</html>

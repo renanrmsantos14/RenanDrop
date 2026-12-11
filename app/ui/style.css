@@ -214,6 +214,9 @@ button.chip { cursor: pointer; }
 .item .acts .icon-btn { width: 32px; height: 32px; }
 .item .acts .icon-btn svg { width: 17px; height: 17px; }
 .item .acts .icon-btn.on { color: var(--accent); }
+.item.clip { cursor: pointer; }
+.item.clip:hover { background: color-mix(in srgb, var(--accent) 4%, var(--surface)); }
+.item.clip:focus-visible { outline-offset: -2px; }
 .item.clip .acts .icon-btn { opacity: .55; }
 .item.clip:hover .acts .icon-btn, .item.clip:focus-within .acts .icon-btn, .item.clip .acts .icon-btn.on { opacity: 1; }
 @media (hover: none) { .item.clip .acts .icon-btn { opacity: 1; } }
@@ -318,6 +321,7 @@ button.chip { cursor: pointer; }
 .switch:has(input:focus-visible) > .tog { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch:has(input:disabled) { opacity: .55; cursor: default; }
 .switch .hint { margin-top: 1px; }
+.warn-hint { color: var(--warn); }
 input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 24px; }
 .upd-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .upd-line.err { color: var(--bad); }

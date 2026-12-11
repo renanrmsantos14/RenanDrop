@@ -136,7 +136,8 @@ listen("rd", ({ payload: ev }) => {
       break;
     }
     case "settings": refreshHistory(); break;
-    case "clip_history": case "clip_ocr": fetchClip(); break;
+    case "clip_ocr": CLIP.reading = ev.id; fetchClip(); break;
+    case "clip_history": fetchClip(); break;
     case "clip_state": fetchClipState(); break;
     case "update": S.snap.update = ev.update; markUpdate(); if (S.drawer) drawDrawer(); break;
     case "pair_prompt": case "offer": openPrompt(ev); break;
@@ -410,7 +411,7 @@ async function setAuto(p, value) {
 /* ---------- Lista única: copiados + arquivos ---------- */
 const PAGE = 50, MAX_CLIP = 500;
 const FILTERS = [["all", "Tudo"], ["copied", "Copiados"], ["files", "Arquivos"]];
-const CLIP = { state: null, items: [], filter: "all", q: "", limit: PAGE, shown: PAGE, loading: true, error: null, seq: 0, thumbs: new Map(), thumbBusy: new Set() };
+const CLIP = { state: null, items: [], filter: "all", q: "", limit: PAGE, shown: PAGE, loading: true, error: null, seq: 0, reading: null, thumbs: new Map(), thumbBusy: new Set() };
 ICONS.copy = '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/>';
 ICONS.pin = '<path d="M9 4h6l-1 6 3 3v1.5H7V13l3-3z"/><path d="M12 14.5V21"/>';
 ICONS.trash = '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/>';
@@ -505,23 +506,43 @@ function ocrSnippet(it) {
   return (a ? "…" : "") + flat.slice(a, i + q.length + 50).trim() + (flat.length > i + q.length + 50 ? "…" : "");
 }
 
+/** Situação da leitura do texto de uma imagem, enquanto não termina. */
+function ocrStatus(it) {
+  const o = CLIP.state?.ocr;
+  if (it.kind !== "image" || it.ocr != null || !o?.enabled || !o.available) return "";
+  return CLIP.reading === it.id ? "Lendo o texto…" : "Na fila para ler o texto";
+}
+async function copyItem(id) {
+  if ((await call("clip_copy", { id })) !== undefined) toast("Copiado");
+  fetchClip();
+}
+async function deleteItem(id) {
+  CLIP.items = CLIP.items.filter((x) => x.id !== id);
+  renderRecent();
+  await call("clip_delete", { id });
+  fetchClip();
+}
+const clipRows = () => [...$("recent").querySelectorAll(".item.clip")];
+
 function clipRow(it) {
   const kindIcon = it.kind === "file" ? "file" : "text";
   const title = it.kind === "text" ? (it.text || "").replace(/\s+/g, " ").trim().slice(0, 240) || "(vazio)" : it.kind === "image" ? (it.name || "Imagem") : (it.name || "Arquivo");
   const bits = [originName(it.origin), fmtWhen(it.ts)];
   if (it.kind !== "text" && it.size) bits.push(fmtBytes(it.size));
+  const reading = ocrStatus(it);
+  if (reading) bits.push(reading);
   const snip = it.kind === "image" ? ocrSnippet(it) : "";
   const act = (name, label, fn, on) => h("button", { class: "icon-btn" + (on ? " on" : ""), "aria-label": label, title: label, "aria-pressed": on == null ? null : String(on), onclick: fn }, icon(name));
-  return h("div", { class: "item clip" + (it.pinned ? " pinned" : ""), "data-id": it.id },
+  return h("div", { class: "item clip" + (it.pinned ? " pinned" : ""), "data-id": it.id, tabindex: "-1", role: "group", "aria-label": `${title.slice(0, 80)}. Enter copia, Delete apaga` },
     it.kind === "image" ? thumbTile(it) : tile(kindIcon),
     h("div", { class: "grow" },
       h("div", { class: "title" + (it.kind === "text" ? " clamp" : ""), text: title }),
       snip ? h("div", { class: "ocr", text: "Texto na imagem: " + snip }) : null,
       h("div", { class: "sub" }, h("span", { class: "sub-text", text: bits.join(" · ") }), it.pinned ? h("span", { class: "pill", text: "Fixado" }) : null)),
     h("div", { class: "acts" },
-      act("copy", "Copiar", async () => { if ((await call("clip_copy", { id: it.id })) !== undefined) toast("Copiado"); fetchClip(); }),
+      act("copy", "Copiar", () => copyItem(it.id)),
       act("pin", it.pinned ? "Desafixar" : "Fixar", async () => { await call("clip_pin", { id: it.id, pinned: !it.pinned }); fetchClip(); }, !!it.pinned),
-      act("trash", "Apagar", async () => { CLIP.items = CLIP.items.filter((x) => x.id !== it.id); renderRecent(); await call("clip_delete", { id: it.id }); fetchClip(); })));
+      act("trash", "Apagar", () => deleteItem(it.id))));
 }
 
 function recentRow(t) {
@@ -684,6 +705,23 @@ let qTimer = 0;
 function setQuery(v) { CLIP.q = v; CLIP.limit = PAGE; CLIP.shown = PAGE; clearTimeout(qTimer); fetchClip(); renderRecent(); }
 $("q").addEventListener("input", (e) => { clearTimeout(qTimer); const v = e.target.value; qTimer = setTimeout(() => setQuery(v), 180); });
 $("q").addEventListener("keydown", (e) => { if (e.key === "Escape" && e.target.value) { e.stopPropagation(); e.target.value = ""; setQuery(""); } });
+// Teclado na lista: seta para baixo sai da busca, setas andam, Enter copia e Delete apaga.
+$("q").addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { e.preventDefault(); clipRows()[0]?.focus(); } });
+$("recent").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".item.clip");
+  if (!row || S.menu) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const rows = clipRows(), i = rows.indexOf(row) + (e.key === "ArrowDown" ? 1 : -1);
+    if (i < 0) $("q").focus(); else rows[i]?.focus();
+  } else if (e.target !== row) return; // num botão da linha, a tecla é dele
+  else if (e.key === "Enter") { e.preventDefault(); copyItem(row.dataset.id); }
+  else if (e.key === "Delete") { e.preventDefault(); deleteItem(row.dataset.id); }
+});
+$("recent").addEventListener("click", (e) => {
+  const row = e.target.closest(".item.clip");
+  if (row && !e.target.closest("button") && !String(getSelection())) copyItem(row.dataset.id);
+});
 $("btn-pause").addEventListener("click", togglePause);
 
 $("clear-recent").addEventListener("click", () => {
@@ -719,8 +757,15 @@ function renderRecent() {
     : shown.length
       ? h("div", { class: "list" }, shown.map((r) => (r.k === "c" ? clipRow(r.it) : r.k === "t" ? recentRow(r.t) : historyRow(r.e))))
       : emptyBox();
+  // Foco numa linha: volta ao mesmo item ou, se ele saiu, ao que ficou no lugar.
+  const row = document.activeElement?.matches?.("#recent .item.clip") ? document.activeElement : null;
+  const at = row ? clipRows().indexOf(row) : -1;
   keepFocus($("recent"), () => fill($("recent"), body,
     more ? h("div", { class: "list-foot" }, h("button", { class: "link", text: "Mostrar mais", onclick: () => { CLIP.shown += PAGE; if (CLIP.items.length >= CLIP.limit) { CLIP.limit = Math.min(MAX_CLIP, CLIP.limit + PAGE); fetchClip(); } renderRecent(); } })) : null));
+  if (row) {
+    const now = clipRows();
+    (now.find((r) => r.dataset.id === row.dataset.id) || now[at] || now[now.length - 1] || $("q")).focus({ preventScroll: true });
+  }
   const any = rows.length || S.snap.transfers.some((t) => t.finished) || S.snap.history.length;
   $("clear-recent").hidden = !any;
 }
@@ -732,7 +777,7 @@ function openModal(key, node, onOutside) {
   closeModal(key);
   S.modals.push({ key, node, onOutside });
   drawModals();
-  node.querySelector("input, button:not(:disabled)")?.focus();
+  node.querySelector("input:not(:disabled), button:not(:disabled)")?.focus();
 }
 function closeModal(key) {
   S.modals = S.modals.filter((m) => m.key !== key);
@@ -763,13 +808,15 @@ function askDiscard(title, text, discard) {
 
 function openPrompt(ev) {
   if (ev.type === "pair_prompt") {
-    const clipSw = h("input", { type: "checkbox", checked: true });
+    // Com a área fechada o pareamento não a liga: a chave não pode prometer isso.
+    const can = clipOn();
+    const clipSw = h("input", { type: "checkbox", checked: can, disabled: !can });
     const answer = (ok) => { closeModal("pair"); S.snap.pending = S.snap.pending.filter((e) => e.req_id !== ev.req_id); call("confirm_pair", { reqId: ev.req_id, ok, clip: clipSw.checked }); };
     const code = ev.code.replace(/(\d{3})(\d{3})/, "$1 $2");
     openModal("pair",
       modal(`Parear com ${ev.peer_name}`,
         h("div", {}, h("div", { class: "code", text: code }), h("p", { class: "hint", text: "Confirme que este mesmo código aparece no outro aparelho. Se for diferente, cancele." }),
-          h("label", { class: "switch inline" }, clipSw, h("span", {}, h("span", { text: "Ligar a área de transferência" }), h("div", { class: "hint", text: "Textos, imagens e arquivos copiados passam a ser trocados com este aparelho, nos dois lados. Dá para desligar depois no cartão dele." + (clipOn() ? "" : " Ela está desligada neste aparelho: a escolha vale quando voltar.") })), h("span", { class: "tog", "aria-hidden": "true" }))),
+          h("label", { class: "switch inline" }, clipSw, h("span", {}, h("span", { text: "Ligar a área de transferência" }), h("div", { class: "hint", text: can ? "Textos, imagens e arquivos copiados passam a ser trocados com este aparelho, nos dois lados. Dá para desligar depois no cartão dele." : "A área de transferência está desligada agora. Ligue depois no cartão do aparelho." })), h("span", { class: "tog", "aria-hidden": "true" }))),
         [h("button", { class: "btn", text: "Cancelar", onclick: () => answer(false) }), h("button", { class: "btn primary", text: "É o mesmo código", onclick: () => answer(true) })]),
       () => answer(false));
   } else if (ev.type === "offer") {
@@ -991,6 +1038,21 @@ async function saveSettings() {
   }
 }
 
+/** Combinação apertada no campo do atalho vira texto ("Ctrl+Alt+V"). Letras soltas seguem digitáveis. */
+function captureHotkey(e, set) {
+  const put = (v) => { e.preventDefault(); e.target.value = v; set(v); };
+  const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.target.blur(); return; }
+  if (plain && !e.shiftKey && (e.key === "Backspace" || e.key === "Delete")) return put("");
+  if (plain || e.key === "Tab" || !e.code || e.getModifierState("AltGraph")) return;
+  if (["Control", "Shift", "Alt", "Meta", "OS", "Super"].includes(e.key)) return;
+  const onlyCtrl = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+  if (onlyCtrl && /^[acvxz]$/i.test(e.key)) return; // edição normal do campo
+  const keys = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super", e.code.replace(/^(Key|Digit)/, "")];
+  put(keys.filter(Boolean).join("+"));
+}
+const OCR_MISSING = "Sem o Tesseract neste PC, nenhuma imagem é lida. Para instalar: no Linux, sudo apt install tesseract-ocr tesseract-ocr-por; no Windows, o instalador do UB Mannheim, com o idioma português.";
+
 function clipBlock(d) {
   const c = d.clip;
   const head = h("span", { class: "label", text: "Área de transferência" });
@@ -1007,9 +1069,11 @@ function clipBlock(d) {
     sw("sync_images", "Compartilhar imagens", "Imagens copiadas vão para os aparelhos ligados."),
     sw("sync_files", "Compartilhar arquivos", "Arquivos copiados vão para os aparelhos ligados."),
     sw("ocr_images", "Ler o texto das imagens", "Leitura local, sem rede: a busca passa a achar prints."),
+    CLIP.state?.ocr?.enabled && !CLIP.state.ocr.available ? h("p", { class: "hint warn-hint", text: OCR_MISSING }) : null,
     sw("auto_paste", "Colar direto ao escolher na lista rápida"),
     h("label", { for: "f-hotkey", text: "Atalho da lista rápida" }),
-    h("input", { class: "input", id: "f-hotkey", value: c.draft.hotkey, disabled: d.saving, placeholder: "Ctrl+Alt+V", oninput: (e) => set("hotkey", e.target.value) }),
+    h("input", { class: "input", id: "f-hotkey", value: c.draft.hotkey, disabled: d.saving, placeholder: "Sem atalho", autocomplete: "off", spellcheck: "false", "aria-describedby": "hk-hint", onkeydown: (e) => captureHotkey(e, (v) => set("hotkey", v)), oninput: (e) => set("hotkey", e.target.value) }),
+    h("p", { class: "hint", id: "hk-hint", text: "Clique e aperte as teclas. Backspace limpa; vazio = sem atalho." }),
     num("retention_days", "f-ret", "Guardar o histórico por", "dias"),
     num("max_blob_mb", "f-blob", "Maior item compartilhado", "MB"),
     num("store_cap_mb", "f-cap", "Espaço de imagens e arquivos", "MB"),

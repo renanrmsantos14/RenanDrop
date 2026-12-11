@@ -26,7 +26,17 @@ body { background: transparent; }
 .qp-txt { min-width: 0; }
 .qp-main { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qp-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.qp-pin { color: var(--accent); font-size: 12px; font-weight: 600; }
+.qp-main mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 3px; }
+.qp-acts { display: flex; align-items: center; gap: 2px; }
+.qp-acts kbd { color: var(--muted); margin-right: 4px; }
+.qp-btn {
+  display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: var(--muted); cursor: pointer; opacity: 0;
+}
+.qp-btn svg { width: 16px; height: 16px; }
+.qp-btn:hover { background: var(--border); color: var(--text); }
+.qp-item:hover .qp-btn, .qp-item[aria-selected="true"] .qp-btn, .qp-btn[aria-pressed="true"] { opacity: 1; }
+.qp-btn[aria-pressed="true"] { color: var(--accent); }
 .qp-empty { padding: 28px 16px; text-align: center; }
 .qp-foot {
   display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 12px; border-top: 1px solid var(--border);

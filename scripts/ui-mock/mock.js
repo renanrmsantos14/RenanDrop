@@ -60,7 +60,7 @@ const clipState = () => ({
   error: cs === "error" ? "O banco da área de transferência não abriu (a última subida não terminou)." : null,
   warning: q.get("warn") === "1" ? "A lista de aparelhos ligados não pôde ser lida: ninguém está ligado até você ligar de novo." : null,
   hotkey_warning: q.get("hk") === "1" ? "outro programa já usa esse atalho." : null,
-  paused, hotkey: "Ctrl+Alt+V", ocr: { enabled: true, available: true },
+  paused, hotkey: "Ctrl+Alt+V", ocr: { enabled: true, available: q.get("ocr") !== "0" }, // ?ocr=0 (sem o Tesseract)
   devices: ["p1", "p2", "p3"].map((id) => ({ id, name: snap.peers.find((p) => p.id === id)?.name || id, on: devOn[id], connected: devOn[id] && id !== "p3" })),
 });
 const thumbSvg = (id) => "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="${id === "c2" ? "#7aa2ff" : "#9ad1b0"}"/><rect x="14" y="20" width="68" height="10" rx="3" fill="#fff" opacity=".8"/><rect x="14" y="40" width="48" height="8" rx="3" fill="#fff" opacity=".6"/><rect x="14" y="58" width="58" height="8" rx="3" fill="#fff" opacity=".6"/></svg>`);
@@ -105,6 +105,8 @@ window.__TAURI__ = {
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd.startsWith("clip_")) return clipCmd(cmd, args || {});
+      // Lista rápida (scripts/ui-mock/clip-popup.html)
+      if (cmd === "popup_rpc") return args.cmd === "choose" ? null : clipCmd("clip_" + args.cmd, args.args || {});
       if (cmd === "snapshot") return JSON.parse(JSON.stringify(snap));
       if (cmd === "take_staged") return [];
       if (cmd === "pick_paths") return ["/home/renan/Documentos/proposta.pdf"];
