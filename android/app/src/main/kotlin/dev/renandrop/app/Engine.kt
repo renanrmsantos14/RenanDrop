@@ -50,7 +50,7 @@ data class OfferView(val tid: String, val peerId: String, val peerName: String, 
 
 /**
  * Estado da área de transferência para a tela. `revision` sobe a cada mudança no histórico: ao mudar, a tela
- * pede a lista de novo com [Engine.clipHistory] (o histórico não viaja no [Snapshot]).
+ * pede a lista de novo com [Engine.clipLoad] (o histórico não viaja no [Snapshot]).
  */
 data class ClipView(
     val status: Status,
@@ -243,7 +243,7 @@ class Engine(private val app: Context) {
                 notifier.offer(v)
             }
             is NodeEvent.Transfer -> onTransfer(e.info)
-            NodeEvent.PeersChanged -> io.execute { refreshClip(); publishSoon() }
+            NodeEvent.PeersChanged -> io.execute { clipChanged() }
         }
         publishSoon()
     }
@@ -628,11 +628,8 @@ class Engine(private val app: Context) {
 
     private fun onClipEvent(e: ClipEvent) {
         when (e) {
-            ClipEvent.History -> {
-                clipRev.incrementAndGet()
-                io.execute { refreshClip(); publishSoon() }
-            }
-            ClipEvent.State -> io.execute { refreshClip(); publishSoon() }
+            ClipEvent.History -> clipHistoryChanged()
+            ClipEvent.State -> io.execute { clipChanged() }
             // Recebido ao vivo: vai para a área de transferência do sistema. O motor já marcou o item como
             // aplicado aqui, então um envio manual logo depois não o devolve (sem eco).
             is ClipEvent.Apply -> try {
@@ -641,6 +638,11 @@ class Engine(private val app: Context) {
             } catch (_: OutOfMemoryError) {
             }
         }
+    }
+
+    private fun clipChanged() {
+        refreshClip()
+        publishSoon()
     }
 
     private fun refreshClip() {
@@ -665,17 +667,7 @@ class Engine(private val app: Context) {
         main.post { cb(r) }
     }
 
-    /** Histórico (fixados primeiro, depois do mais novo). `kind`: text, image, file ou `null`. Resposta na thread principal. */
-    fun clipHistory(query: String = "", kind: String? = null, limit: Int = 200, cb: (List<ClipItem>) -> Unit) = probes.execute {
-        val r = try {
-            clip()?.history(query, kind, limit) ?: clipStore?.history(query, kind, limit).orEmpty()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        main.post { cb(r) }
-    }
-
-    /** Como [clipHistory], mas `null` quando a leitura falhou (a tela mostra "Tentar de novo" em vez de "vazio"). */
+    /** Histórico (fixados primeiro, depois do mais novo). `kind`: text, image, file ou `null`. `null` = a leitura falhou (a tela mostra "Tentar de novo" em vez de "vazio"). Resposta na thread principal. */
     fun clipLoad(query: String, kind: String?, limit: Int, cb: (List<ClipItem>?) -> Unit) = probes.execute {
         val r = try {
             clip()?.history(query, kind, limit) ?: clipStore?.history(query, kind, limit)
@@ -708,7 +700,7 @@ class Engine(private val app: Context) {
     /** Avisa a tela que o histórico mudou por fora do motor (semente de depuração). */
     internal fun clipHistoryChanged() {
         clipRev.incrementAndGet()
-        io.execute { refreshClip(); publishSoon() }
+        io.execute { clipChanged() }
     }
 
     /** Põe o item na área de transferência do sistema e o sobe ao topo (vai aos aparelhos ligados). */
@@ -774,16 +766,19 @@ class Engine(private val app: Context) {
         n
     }
 
+    private fun clipError(c: Clip?, fallback: String, f: (Clip) -> Unit): String? =
+        if (c == null) CLIP_CLOSED else try {
+            f(c)
+            null
+        } catch (e: Exception) {
+            e.message ?: fallback
+        }
+
     /** Liga ou desliga a área de transferência com um aparelho pareado. `cb(null)` = deu certo, senão o motivo. */
     fun clipSetDevice(id: String, on: Boolean, cb: (String?) -> Unit = {}) = clipIo.execute {
         val c = clip()
-        val err = if (c == null) CLIP_CLOSED else try {
-            c.setDevice(id, on)
-            null
-        } catch (e: Exception) {
-            e.message ?: "Não foi possível alterar"
-        }
-        io.execute { refreshClip(); publishSoon() }
+        val err = clipError(c, "Não foi possível alterar") { it.setDevice(id, on) }
+        io.execute { clipChanged() }
         main.post { cb(err) }
     }
 
@@ -792,13 +787,8 @@ class Engine(private val app: Context) {
     /** Ajustes (retenção, imagens, arquivos, tetos). `cb(null)` = gravou, senão o motivo. */
     fun clipUpdateSettings(f: (ClipSettings) -> ClipSettings, cb: (String?) -> Unit = {}) = clipIo.execute {
         val c = clip()
-        val err = if (c == null) CLIP_CLOSED else try {
-            c.updateSettings(f)
-            null
-        } catch (e: Exception) {
-            e.message ?: "Não foi possível gravar os ajustes"
-        }
-        io.execute { refreshClip(); publishSoon() }
+        val err = clipError(c, "Não foi possível gravar os ajustes") { it.updateSettings(f) }
+        io.execute { clipChanged() }
         main.post { cb(err) }
     }
 

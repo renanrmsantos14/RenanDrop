@@ -74,10 +74,8 @@ object ClipSystem {
         )
     }.also {
         // Fora do histórico do teclado e das prévias do sistema.
-        if (sensitive) it.description.extras = PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
+        if (sensitive) it.description.extras = PersistableBundle().apply { putBoolean(ClipIntake.SENSITIVE, true) }
     }
-
-    private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
     /** Põe no sistema (de qualquer thread). `done(true)` = o sistema aceitou; `false` = recusou. Chamado na thread principal. */
     fun set(ctx: Context, data: ClipData, done: ((Boolean) -> Unit)? = null) {
@@ -93,28 +91,28 @@ object ClipSystem {
         }
     }
 
-    private fun dirOf(ctx: Context, id: String) = File(File(ctx.cacheDir, "clip"), id.filter { it.isLetterOrDigit() }.ifEmpty { "x" })
+    private fun dirName(id: String) = id.filter { it.isLetterOrDigit() }.ifEmpty { "x" }
 
     /** O item foi apagado: tira também o arquivo servido a quem cola. */
     fun forget(ctx: Context, id: String) {
-        dirOf(ctx, id).deleteRecursively()
+        File(File(ctx.cacheDir, "clip"), dirName(id)).deleteRecursively()
     }
 
     /** Mantém no cache só os arquivos dos ids em `keep` (o que sobrou depois de "Limpar"). */
     fun prune(ctx: Context, keep: Set<String>) {
-        val kept = keep.map { it.filter { c -> c.isLetterOrDigit() }.ifEmpty { "x" } }.toSet()
+        val kept = keep.map { dirName(it) }.toSet()
         File(ctx.cacheDir, "clip").listFiles()?.filter { it.name !in kept }?.forEach { it.deleteRecursively() }
     }
 
     private fun share(ctx: Context, id: String, name: String, data: ByteArray): Uri {
         val root = File(ctx.cacheDir, "clip")
-        val dirName = id.filter { it.isLetterOrDigit() }.ifEmpty { "x" }
+        val sub = dirName(id)
         val safe = cleanClipName(name)
-        val dir = File(root, dirName)
+        val dir = File(root, sub)
         dir.mkdirs()
         File(dir, safe).writeBytes(data)
         // Guarda só os 12 mais recentes (o que acabou de ser gravado fica).
-        root.listFiles()?.filter { it.name != dirName }?.sortedByDescending { it.lastModified() }?.drop(11)?.forEach { it.deleteRecursively() }
-        return Uri.Builder().scheme("content").authority("${ctx.packageName}.files").appendPath(dirName).appendPath(safe).build()
+        root.listFiles()?.filter { it.name != sub }?.sortedByDescending { it.lastModified() }?.drop(11)?.forEach { it.deleteRecursively() }
+        return Uri.Builder().scheme("content").authority("${ctx.packageName}.files").appendPath(sub).appendPath(safe).build()
     }
 }

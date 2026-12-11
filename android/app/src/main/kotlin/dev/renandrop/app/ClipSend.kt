@@ -23,13 +23,10 @@ private fun Context.say(r: ClipSendResult) {
     ui.post { Toast.makeText(app, "${r.title}. ${r.sub}", Toast.LENGTH_SHORT).show() }
 }
 
-private fun Context.sayFailure(e: Throwable) =
-    say(
-        ClipSendResult(
-            ClipOutcome.ERROR, "Não enviado",
-            if (e is OutOfMemoryError) "Sem memória para ler o conteúdo." else e.message ?: "Erro inesperado",
-        ),
-    )
+private fun failure(e: Throwable) =
+    ClipSendResult(ClipOutcome.ERROR, "Não enviado", if (e is OutOfMemoryError) "Sem memória para ler o conteúdo." else e.message ?: "Erro inesperado")
+
+private fun Context.sayFailure(e: Throwable) = say(failure(e))
 
 /** Junta os resultados de vários envios (um por item) num aviso só. */
 internal fun mergeSendResults(rs: List<ClipSendResult>): ClipSendResult {
@@ -121,12 +118,7 @@ class ShareClipActivity : Activity() {
                         val r = ClipIntake.fromUri(ctx, u, mime, cap)
                         results.add(engine.sendCopies(listOfNotNull(r.copy), listOfNotNull(r.error)))
                     } catch (e: Throwable) {
-                        results.add(
-                            ClipSendResult(
-                                ClipOutcome.ERROR, "Não enviado",
-                                if (e is OutOfMemoryError) "Sem memória para ler o conteúdo." else e.message ?: "Erro inesperado",
-                            ),
-                        )
+                        results.add(failure(e))
                     }
                 }
                 ctx.say(if (results.isEmpty()) engine.sendCopies(emptyList(), listOf("Nada para enviar.")) else mergeSendResults(results))
