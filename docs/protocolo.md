@@ -94,7 +94,7 @@ Por aparelho **ligado**, em gravação atômica:
 
 Desligar ou desfazer o par apaga a entrada. A entrada só vale se o aparelho está pareado e `desde >=` a hora do pareamento. Não conseguiu ler: ninguém ligado. Não conseguiu gravar ao ligar ou ao trocar o código: não liga.
 
-Por item do histórico: `copiado_aqui` = quando foi copiado **neste** aparelho (nulo se só foi recebido ou importado; apagar o item zera). Receber um item nunca o altera. Um item recebido e depois copiado de novo aqui passa a ter.
+Por item do histórico: `copiado_aqui` = quando foi copiado **neste** aparelho (nulo se só foi recebido ou importado; apagar o item zera). Receber um item nunca o altera. No Android a pessoa pode copiar só para alguns aparelhos (folha do Compartilhar): o item guarda esses destinos e não entra no `inv` nem sai para os outros; copiar de novo sem escolher libera a todos. Um item recebido e depois copiado de novo aqui passa a ter.
 
 `desde` e `copiado_aqui` saem do mesmo relógio, que só anda para frente: `max(agora, último + 1)`, iniciado com o maior dos dois já gravado. Assim acertar a hora do sistema não faz o passado parecer novo.
 

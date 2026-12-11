@@ -44,7 +44,6 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|fontScale"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:label="Enviar arquivo"
             android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/Theme.RenanDrop.Sheet">
@@ -68,27 +67,6 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@style/Theme.RenanDrop.Sheet" />
-
-        <!-- Segundo alvo do Compartilhar: copia nos outros aparelhos. -->
-        <activity
-            android:name=".ShareClipActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|fontScale|uiMode"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:label="Copiar nos aparelhos"
-            android:taskAffinity=""
-            android:theme="@style/Theme.RenanDrop.Sheet">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
-            </intent-filter>
-        </activity>
 
         <service
             android:name=".NodeService"

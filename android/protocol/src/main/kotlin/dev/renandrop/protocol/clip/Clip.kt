@@ -162,9 +162,9 @@ class Clip private constructor(
 
     /**
      * Cópia feita neste aparelho: guarda e manda a quem está ligado. `null` = ignorada (pausada,
-     * sensível, eco, vazia ou acima do limite).
+     * sensível, eco, vazia ou acima do limite). Com `to`, só esses aparelhos recebem, agora ou depois.
      */
-    fun localCopy(c: LocalCopy): String? {
+    fun localCopy(c: LocalCopy, to: Set<String>? = null): String? {
         val s = settings
         if (blocked() || c.sensitive) return null
         var name = ""
@@ -181,10 +181,11 @@ class Clip private constructor(
         val bytes = c.text?.toByteArray() ?: c.bytes ?: return null
         if (bytes.isEmpty() || bytes.size > if (c.kind == "text") MAX_TEXT else s.maxBlob) return null
         val id = contentId(c.kind, name, bytes)
-        if (recentlyApplied(id)) return null
+        // Com destino escolhido a pessoa pediu: não é eco, mesmo que o item tenha acabado de chegar de outro aparelho.
+        if (to == null && recentlyApplied(id)) return null
         val item = NewItem(c.kind, name, c.mime, c.text, me)
         try {
-            store.copyHere(id, item, bytes.size.toLong(), System.currentTimeMillis(), tick(), if (c.text == null) bytes else null)
+            store.copyHere(id, item, bytes.size.toLong(), System.currentTimeMillis(), tick(), if (c.text == null) bytes else null, to)
         } catch (_: Exception) {
             return null
         }
@@ -194,7 +195,7 @@ class Clip private constructor(
         return id
     }
 
-    /** Item da lista usado de novo: sobe ao topo e conta como copiado aqui (vai a quem está ligado). Pausada, só sobe ao topo. */
+    /** Item da lista usado de novo: sobe ao topo e conta como copiado aqui (vai a quem está ligado). Cópia só para alguns segue só para eles. Pausada, só sobe ao topo. */
     fun touch(id: String) {
         val blocked = blocked()
         val ok = try {

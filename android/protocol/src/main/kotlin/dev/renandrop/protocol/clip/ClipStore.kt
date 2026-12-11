@@ -45,8 +45,10 @@ fun fold(s: String): String =
  * são atômicas e podem lançar exceção. [MemoryClipStore] é a referência do comportamento (a mesma do
  * `clip/store.rs` do Rust); as regras de segurança que a implementação não pode afrouxar:
  * - `copiadoAqui` só nasce em [copyHere] e em [touch] com `marca`; [upsert] (recebimento) nunca o altera;
- * - [outgoing] e [inventory] só devolvem item vivo com `copiadoAqui >= desde`;
- * - [delete] apaga o conteúdo, zera `copiadoAqui` e deixa a lápide (id e data).
+ * - [outgoing] e [inventory] só devolvem item vivo com `copiadoAqui >= desde` e, se a cópia foi só para alguns
+ *   aparelhos (`to`), só a eles. Só [copyHere] muda `to`: vale a última cópia, e
+ *   copiar sem escolher (`to = null`) libera a todos;
+ * - [delete] apaga o conteúdo, zera `copiadoAqui` e `to`, e deixa a lápide (id e data).
  */
 interface ClipStore {
     fun setting(k: String): String?
@@ -63,16 +65,16 @@ interface ClipStore {
      * Cópia feita aqui: sempre vence. Vivo: `ts = max(ts, now)`, origem e `copiadoAqui = marca`;
      * novo ou apagado: grava tudo, com `ts = max(now, deletedAt + 1)`.
      */
-    fun copyHere(id: String, n: NewItem, size: Long, now: Long, marca: Long, blob: ByteArray?)
+    fun copyHere(id: String, n: NewItem, size: Long, now: Long, marca: Long, blob: ByteArray?, to: Set<String>? = null)
 
     /** Item usado de novo: sobe ao topo. Com `marca`, conta como copiado aqui. `false` = não existe. */
     fun touch(id: String, origin: String, now: Long, marca: Long?): Boolean
 
-    /** Conteúdo para enviar, só se foi copiado neste aparelho a partir de `desde`. */
-    fun outgoing(id: String, desde: Long): Outgoing?
+    /** Conteúdo para enviar a `peer`, só se foi copiado neste aparelho a partir de `desde` e pode ir a ele. */
+    fun outgoing(id: String, desde: Long, peer: String): Outgoing?
 
-    /** (id, `copiadoAqui`) do que foi copiado aqui a partir de `desde`, mais novo primeiro. */
-    fun inventory(desde: Long, limit: Int): List<Pair<String, Long>>
+    /** (id, `copiadoAqui`) do que foi copiado aqui a partir de `desde` e pode ir a `peer`, mais novo primeiro. */
+    fun inventory(desde: Long, limit: Int, peer: String): List<Pair<String, Long>>
 
     /** Maior `copiadoAqui` gravado (0 = nenhum). */
     fun lastCopiedHere(): Long
@@ -121,7 +123,11 @@ class MemoryClipStore : ClipStore {
         var pinned: Boolean = false,
         /** Hora em que foi apagado; `null` = vivo. */
         var deletedAt: Long? = null,
-    )
+        /** Só estes aparelhos podem receber; `null` = todos os ligados. */
+        var to: Set<String>? = null,
+    ) {
+        fun goesTo(peer: String) = to?.contains(peer) ?: true
+    }
 
     private val rows = HashMap<String, Row>()
     private val settings = HashMap<String, String>()
@@ -155,10 +161,13 @@ class MemoryClipStore : ClipStore {
     }
 
     @Synchronized
-    override fun copyHere(id: String, n: NewItem, size: Long, now: Long, marca: Long, blob: ByteArray?) {
-        if (touch(id, n.origin, now, marca)) return
+    override fun copyHere(id: String, n: NewItem, size: Long, now: Long, marca: Long, blob: ByteArray?, to: Set<String>?) {
+        if (touch(id, n.origin, now, marca)) {
+            rows.getValue(id).to = to
+            return
+        }
         val ts = maxOf(now, afterDeleted(rows[id]?.deletedAt))
-        rows[id] = Row(n, size, ts, blob, copiadoAqui = marca)
+        rows[id] = Row(n, size, ts, blob, copiadoAqui = marca, to = to)
     }
 
     @Synchronized
@@ -171,15 +180,15 @@ class MemoryClipStore : ClipStore {
     }
 
     @Synchronized
-    override fun outgoing(id: String, desde: Long): Outgoing? {
-        val r = live(id) ?: return null
+    override fun outgoing(id: String, desde: Long, peer: String): Outgoing? {
+        val r = live(id)?.takeIf { it.goesTo(peer) } ?: return null
         val at = r.copiadoAqui?.takeIf { it >= desde } ?: return null
         return Outgoing(r.n.kind, r.n.name, r.n.mime, at, r.n.text, r.blob)
     }
 
     @Synchronized
-    override fun inventory(desde: Long, limit: Int): List<Pair<String, Long>> = rows.entries
-        .mapNotNull { (id, r) -> r.copiadoAqui?.takeIf { r.deletedAt == null && it >= desde }?.let { id to it } }
+    override fun inventory(desde: Long, limit: Int, peer: String): List<Pair<String, Long>> = rows.entries
+        .mapNotNull { (id, r) -> r.copiadoAqui?.takeIf { r.deletedAt == null && it >= desde && r.goesTo(peer) }?.let { id to it } }
         .sortedByDescending { it.second }
         .take(limit)
 

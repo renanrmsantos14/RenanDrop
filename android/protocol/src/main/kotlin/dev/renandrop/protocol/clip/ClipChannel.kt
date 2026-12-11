@@ -99,7 +99,7 @@ internal class ClipChannel(
                 } ?: return
                 when (o) {
                     is Out.M -> send(o.m)
-                    Out.Inv -> send(ClipMsg.Inv(clip.store.inventory(since(), INVENTORY)))
+                    Out.Inv -> send(ClipMsg.Inv(clip.store.inventory(since(), INVENTORY, peer)))
                     is Out.Item -> item(o.id, o.live)
                 }
             }
@@ -137,8 +137,8 @@ internal class ClipChannel(
 
     private fun item(id: String, live: Boolean) {
         if (!validCode(id)) return
-        // Não foi copiado aqui, ou foi antes de ligar o aparelho: não sai.
-        val it = clip.store.outgoing(id, since()) ?: return
+        // Não foi copiado aqui, foi antes de ligar o aparelho ou é só para outros aparelhos: não sai.
+        val it = clip.store.outgoing(id, since(), peer) ?: return
         val s = clip.settings()
         val blob = it.blob ?: ByteArray(0)
         val synced = when (it.kind) {

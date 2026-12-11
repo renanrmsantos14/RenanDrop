@@ -21,7 +21,7 @@ RenanMeet e RenanTalk; função nova; apagar o repositório, os dados ou o execu
 
 ## Cenários de aceite
 1. Copiei texto, imagem ou arquivo no PC A → aparece e dá para colar no B, e o item entra na lista com a hora.
-2. No celular, compartilhar "Copiar nos aparelhos" ou tocar no bloco → vai para os PCs. "Enviar arquivo" segue como hoje.
+2. No celular, tocar no bloco → vai para os PCs. Compartilhar › RenanDrop abre uma folha: escolha os aparelhos e toque em Copiar (área de transferência) ou Enviar (arquivo).
 3. Desliguei a chave de um aparelho → ele não recebe mais nada, nem o que já estava na fila, e não manda para cá. Desfazer o pareamento tem o mesmo efeito.
 4. Aparelho não pareado → recusado antes de qualquer dado.
 5. Filtros Tudo, Copiados e Arquivos e a busca (texto, nome, OCR) mostram só o que casa.

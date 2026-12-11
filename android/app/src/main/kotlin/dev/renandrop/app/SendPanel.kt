@@ -15,7 +15,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import dev.renandrop.protocol.Route
 
-/** Resumo do que será enviado + escolha dos aparelhos + botão Enviar. Usado na tela principal e na tela de compartilhar. */
+/** Resumo do que será enviado + escolha dos aparelhos + botão Enviar (e Copiar, no Compartilhar). Usado na tela principal e na tela de compartilhar. */
 class SendPanel(
     private val ui: Ui,
     private val engine: Engine,
@@ -25,6 +25,8 @@ class SendPanel(
     /** Quando informados, a folha mostra "+ Arquivos" e "+ Pasta" para acrescentar itens à seleção. */
     private val onAddFiles: (() -> Unit)? = null,
     private val onAddFolder: (() -> Unit)? = null,
+    /** Quando informado, mostra "Copiar" ao lado de "Enviar". Recebe os aparelhos; chama de volta com o motivo se falhar. */
+    private val onCopy: ((Staged, Set<String>, (String) -> Unit) -> Unit)? = null,
 ) {
     val view: LinearLayout = ui.vbox()
     private val what = ui.text("", 15f, bold = true)
@@ -33,9 +35,13 @@ class SendPanel(
     private val empty = ui.vbox()
     private val error = ui.text("", 13f, ui.p.bad)
     private val send = ui.button("Enviar", Ui.Kind.PRIMARY) { doSend() }
+    private val copy = ui.button("Copiar") { doCopy() }
+    private val hint = ui.muted("", 12f)
     private val selected = LinkedHashSet<String>()
     private var touched = false
-    private var sending = false
+    var sending = false
+        private set
+    private var copying = false
     private var preselect: String? = null
     private var staged: Staged? = null
     private var last: Snapshot? = null
@@ -57,7 +63,15 @@ class SendPanel(
         empty.addView(ui.button("Parear / adicionar aparelho", Ui.Kind.SECONDARY) { onPairFirst() }, ui.lp(top = 8))
         view.addView(empty)
         view.addView(error, ui.lp(top = 8))
-        view.addView(send, ui.lp(top = 12))
+        if (onCopy == null) {
+            view.addView(send, ui.lp(top = 12))
+        } else {
+            val actions = ui.hbox()
+            actions.addView(copy, ui.lp(w = 0, weight = 1f))
+            actions.addView(send, ui.lp(w = 0, weight = 1f).apply { marginStart = ui.dp(8) })
+            view.addView(hint, ui.lp(top = 8))
+            view.addView(actions, ui.lp(top = 12))
+        }
         error.visibility = View.GONE
     }
 
@@ -68,6 +82,7 @@ class SendPanel(
         selected.clear()
         touched = false
         sending = false
+        copying = false
         error.visibility = View.GONE
         describeStaged(s)
         last?.let { render(it) }
@@ -75,6 +90,9 @@ class SendPanel(
 
     /** Há itens escolhidos (a folha pergunta antes de descartar). */
     val hasItems: Boolean get() = staged?.isEmpty == false
+
+    /** A seleção mostrada ainda é esta? */
+    fun holds(s: Staged): Boolean = staged === s
 
     /** Acrescenta itens à seleção atual, mantendo os aparelhos já marcados. */
     fun add(uris: List<Uri>, tree: Uri?) {
@@ -88,6 +106,7 @@ class SendPanel(
         what.text = when {
             s.count > 1 -> "${s.count} itens"
             s.trees.isNotEmpty() -> "Pasta"
+            s.uris.isEmpty() -> "Texto"
             else -> "Arquivo"
         }
         detail.text = "Lendo…"
@@ -119,20 +138,48 @@ class SendPanel(
 
     private fun refreshButton() {
         val n = selected.size
+        val busy = sending || copying
+        if (onCopy != null) {
+            val clip = last?.clip
+            val choice = copyChoice(selected, clip?.devices.orEmpty(), clip?.paused == true)
+            ui.setIfChanged(hint, choice.hint)
+            ui.visible(hint, last?.peers?.isNotEmpty() == true)
+            copy.text = if (copying) "Copiando…" else "Copiar"
+            enable(copy, choice.enabled && !busy)
+        }
         send.text = when {
             sending -> "Enviando…"
+            onCopy != null -> "Enviar"
             n == 0 -> "Escolha um aparelho"
             n == 1 -> "Enviar para 1 aparelho"
             else -> "Enviar para $n aparelhos"
         }
-        val on = n > 0 && !sending
-        send.isEnabled = on
-        send.alpha = if (on) 1f else 0.5f
+        enable(send, n > 0 && !busy)
+    }
+
+    private fun enable(v: View, on: Boolean) {
+        v.isEnabled = on
+        v.alpha = if (on) 1f else 0.5f
+    }
+
+    private fun doCopy() {
+        val s = staged ?: return
+        val start = onCopy ?: return
+        if (selected.isEmpty() || sending || copying) return
+        copying = true
+        error.visibility = View.GONE
+        refreshButton()
+        start(s, selected.toSet()) { err ->
+            copying = false
+            error.text = err
+            error.visibility = View.VISIBLE
+            refreshButton()
+        }
     }
 
     private fun doSend() {
         val s = staged ?: return
-        if (selected.isEmpty() || sending) return
+        if (selected.isEmpty() || sending || copying) return
         sending = true
         error.visibility = View.GONE
         refreshButton()

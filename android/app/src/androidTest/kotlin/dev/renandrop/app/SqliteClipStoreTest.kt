@@ -1,5 +1,6 @@
 package dev.renandrop.app
 
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.renandrop.protocol.clip.NewItem
 import dev.renandrop.protocol.clip.Upsert
@@ -49,14 +50,55 @@ class SqliteClipStoreTest {
     @Test
     fun recebimentoNuncaMarcaCopiadoAqui() {
         assertEquals(Upsert.INSERTED, s.upsert("a", text("oi"), 2, 100, null))
-        assertNull(s.outgoing("a", 0))
-        assertTrue(s.inventory(0, 10).isEmpty())
+        assertNull(s.outgoing("a", 0, "p"))
+        assertTrue(s.inventory(0, 10, "p").isEmpty())
         assertEquals(Upsert.UNCHANGED, s.upsert("a", text("oi"), 2, 100, null))
         assertEquals(Upsert.UNCHANGED, s.upsert("a", text("oi"), 2, 50, null))
         assertEquals(Upsert.BUMPED, s.upsert("a", text("oi", "outro"), 2, 200, null))
         assertEquals(200L, s.get("a")!!.ts)
         assertEquals("outro", s.get("a")!!.origin)
-        assertNull(s.outgoing("a", 0))
+        assertNull(s.outgoing("a", 0, "p"))
+    }
+
+    @Test
+    fun copiaSoParaOsEscolhidos() {
+        s.copyHere("a", text("um"), 2, 1000, 5, null, setOf("q", "r"))
+        s.copyHere("b", text("dois"), 4, 1001, 9, null)
+        assertNull(s.outgoing("a", 0, "p"))
+        assertNotNull(s.outgoing("a", 0, "r"))
+        assertEquals(listOf("b" to 9L), s.inventory(0, 10, "p"))
+        assertEquals(listOf("b" to 9L, "a" to 5L), s.inventory(0, 10, "q"))
+        // Usar de novo na lista não abre para os outros.
+        s.touch("a", "eu", 1002, 10)
+        assertNull(s.outgoing("a", 0, "p"))
+        s.copyHere("a", text("um"), 2, 1003, 11, null, setOf("p"))
+        assertNull(s.outgoing("a", 0, "q"))
+        assertNotNull(s.outgoing("a", 0, "p"))
+        s.delete("a", 2000)
+        s.copyHere("a", text("um"), 2, 3000, 13, null)
+        assertNotNull(s.outgoing("a", 0, "q"))
+    }
+
+    /** Quem já tem a 0.0.20 instalada: o banco antigo ganha a coluna e o que foi copiado segue indo a todos. */
+    @Test
+    fun bancoDaVersaoAnterior() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val old = File(dir, "antigo").apply { mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(File(old, "historico.db"), null).use {
+            it.execSQL(
+                "CREATE TABLE items(id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, " +
+                    "size INTEGER NOT NULL, text TEXT, search TEXT NOT NULL, ts INTEGER NOT NULL, " +
+                    "pinned INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER, copiado_aqui INTEGER, " +
+                    "blob_size INTEGER NOT NULL DEFAULT 0, origin TEXT NOT NULL)",
+            )
+            it.execSQL("CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)")
+            it.execSQL("INSERT INTO items VALUES('a', 'text', '', 'text/plain', 2, 'um', 'um', 1000, 0, NULL, 5, 0, 'eu')")
+            it.version = 1
+        }
+        val s = SqliteClipStore(ctx, old)
+        assertNotNull(s.outgoing("a", 0, "p"))
+        s.copyHere("a", text("um"), 2, 1001, 6, null, setOf("q"))
+        assertNull(s.outgoing("a", 0, "p"))
     }
 
     @Test
@@ -64,11 +106,11 @@ class SqliteClipStoreTest {
         s.copyHere("a", text("um"), 2, 1000, 5, null)
         s.copyHere("b", text("dois"), 4, 1001, 9, null)
         assertEquals(9L, s.lastCopiedHere())
-        assertEquals(listOf("b" to 9L, "a" to 5L), s.inventory(0, 10))
-        assertEquals(listOf("b" to 9L), s.inventory(6, 10))
-        assertEquals(1, s.inventory(0, 1).size)
-        assertNull(s.outgoing("a", 6))
-        val o = s.outgoing("a", 5)!!
+        assertEquals(listOf("b" to 9L, "a" to 5L), s.inventory(0, 10, "p"))
+        assertEquals(listOf("b" to 9L), s.inventory(6, 10, "p"))
+        assertEquals(1, s.inventory(0, 1, "p").size)
+        assertNull(s.outgoing("a", 6, "p"))
+        val o = s.outgoing("a", 5, "p")!!
         assertEquals(5L, o.ts)
         assertEquals("um", o.text)
     }
@@ -80,7 +122,7 @@ class SqliteClipStoreTest {
         val i = s.get("a")!!
         assertEquals(1000L, i.ts)
         assertEquals("ele", i.origin)
-        assertEquals(8L, s.outgoing("a", 0)!!.ts)
+        assertEquals(8L, s.outgoing("a", 0, "p")!!.ts)
         assertEquals(1, s.history("", null, 10).size)
     }
 
@@ -89,9 +131,9 @@ class SqliteClipStoreTest {
         s.upsert("a", text("oi"), 2, 100, null)
         assertTrue(s.touch("a", "eu", 500, null))
         assertEquals(500L, s.get("a")!!.ts)
-        assertNull(s.outgoing("a", 0))
+        assertNull(s.outgoing("a", 0, "p"))
         assertTrue(s.touch("a", "eu", 600, 7))
-        assertEquals(7L, s.outgoing("a", 0)!!.ts)
+        assertEquals(7L, s.outgoing("a", 0, "p")!!.ts)
         assertFalse(s.touch("nao-existe", "eu", 1, null))
     }
 
@@ -100,7 +142,7 @@ class SqliteClipStoreTest {
         val bytes = ByteArray(300_000) { (it % 251).toByte() }
         s.copyHere("f", file("rel.pdf"), bytes.size.toLong(), 10, 3, bytes)
         assertArrayEquals(bytes, s.blob("f"))
-        assertArrayEquals(bytes, s.outgoing("f", 0)!!.blob)
+        assertArrayEquals(bytes, s.outgoing("f", 0, "p")!!.blob)
         assertNull(s.fullText("f"))
         val i = s.get("f")!!
         assertEquals("rel.pdf", i.name)
@@ -114,15 +156,15 @@ class SqliteClipStoreTest {
         s.delete("a", 2000)
         assertNull(s.get("a"))
         assertNull(s.fullText("a"))
-        assertNull(s.outgoing("a", 0))
-        assertTrue(s.inventory(0, 10).isEmpty())
+        assertNull(s.outgoing("a", 0, "p"))
+        assertTrue(s.inventory(0, 10, "p").isEmpty())
         assertEquals(2000L, s.hasRow("a"))
         assertTrue(s.history("", null, 10).isEmpty())
         // Item mais velho que a lápide não volta; mais novo volta, sem fixar e sem copiado_aqui.
         assertEquals(Upsert.UNCHANGED, s.upsert("a", text("segredo"), 7, 1500, null))
         assertEquals(Upsert.INSERTED, s.upsert("a", text("segredo"), 7, 2500, null))
         assertFalse(s.get("a")!!.pinned)
-        assertNull(s.outgoing("a", 0))
+        assertNull(s.outgoing("a", 0, "p"))
     }
 
     @Test
@@ -131,7 +173,7 @@ class SqliteClipStoreTest {
         s.delete("a", 5000)
         s.copyHere("a", text("x"), 1, 3000, 9, null)
         assertEquals(5001L, s.get("a")!!.ts)
-        assertEquals(9L, s.outgoing("a", 0)!!.ts)
+        assertEquals(9L, s.outgoing("a", 0, "p")!!.ts)
     }
 
     @Test
@@ -174,7 +216,7 @@ class SqliteClipStoreTest {
         s.copyHere("a", text(long), 5000, 1, 1, null)
         assertEquals(2000, s.get("a")!!.text!!.length)
         assertEquals(5000, s.fullText("a")!!.length)
-        assertEquals(5000, s.outgoing("a", 0)!!.text!!.length)
+        assertEquals(5000, s.outgoing("a", 0, "p")!!.text!!.length)
     }
 
     @Test

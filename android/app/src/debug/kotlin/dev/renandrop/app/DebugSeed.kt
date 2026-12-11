@@ -6,24 +6,43 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import dev.renandrop.protocol.Identity
+import dev.renandrop.protocol.PairedPeer
 import dev.renandrop.protocol.clip.NewItem
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.MessageDigest
 
 /**
  * Só no build de depuração (o de publicação tem um `DebugSeed` vazio): semeia o histórico da área de transferência com
  * itens de mentira para as provas de tela do CI (`scripts/android-prints.sh`). Modos: `full` (itens variados, um fixado),
- * `empty` (apaga tudo), `paused` e `resume` (pausa geral).
+ * `empty` (apaga tudo), `paused` e `resume` (pausa geral), `peers` (três aparelhos pareados; na
+ * 1ª vez grava e pede para reabrir o app, na 2ª liga a área de transferência de dois deles).
  */
 object DebugSeed {
     fun seed(engine: Engine, mode: String) {
         Thread({
             try {
-                run(engine, mode)
+                if (mode == "peers") peers(engine) else run(engine, mode)
             } catch (_: Exception) {
             }
         }, "debug-seed").start()
     }
+
+    private fun peers(engine: Engine) {
+        engine.awaitClip(30_000) ?: return
+        Thread.sleep(1_000)
+        val known = engine.snapshot.peers.associate { it.name to it.id }
+        if (known.isEmpty()) {
+            val dir = File(engine.app.filesDir, "node")
+            KeystoreStore(dir).savePeers(PEERS.map { n -> Identity.generate().let { PairedPeer(it.idHex, n, it.publicKey, 1000) } })
+        } else {
+            PEERS.take(2).forEach { n -> known[n]?.let { engine.clipSetDevice(it, true) } }
+            known[PEERS.last()]?.let { engine.clipSetDevice(it, false) }
+        }
+    }
+
+    private val PEERS = listOf("Notebook da Maria", "PC da recepção", "Tablet Android")
 
     private fun run(engine: Engine, mode: String) {
         engine.awaitClip(30_000) ?: return
