@@ -213,6 +213,10 @@ class CutProxy(private val target: InetSocketAddress) : Closeable {
     @Volatile
     var cutAfter: Long = Long.MAX_VALUE
     val cuts = AtomicInteger()
+
+    /** Pausa por bloco de 64 KiB na subida, para a transferência durar o bastante no loopback. */
+    @Volatile
+    var delayMs = 0L
     val addr: InetSocketAddress get() = InetSocketAddress(LOOPBACK, port)
 
     init {
@@ -256,6 +260,7 @@ class CutProxy(private val target: InetSocketAddress) : Closeable {
                 if (gen != generation.get()) break
                 out.write(buf, 0, n)
                 if (up) {
+                    if (delayMs > 0) Thread.sleep(delayMs)
                     val total = c2s.addAndGet(n.toLong())
                     if (total >= cutAfter) cut()
                 }
