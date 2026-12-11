@@ -56,6 +56,9 @@ class ClipFiles : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
 }
 
+/** Resultado de pôr um item do histórico na área de transferência do sistema. */
+enum class ClipCopyResult { OK, GONE, FAILED }
+
 /** Põe e tira conteúdo da área de transferência do sistema. */
 object ClipSystem {
     private val main = Handler(Looper.getMainLooper())
@@ -70,15 +73,31 @@ object ClipSystem {
         )
     }
 
-    /** Põe no sistema (de qualquer thread). */
-    fun set(ctx: Context, data: ClipData) {
+    /** Põe no sistema (de qualquer thread). `done(true)` = o sistema aceitou; `false` = recusou. Chamado na thread principal. */
+    fun set(ctx: Context, data: ClipData, done: ((Boolean) -> Unit)? = null) {
         val app = ctx.applicationContext
         main.post {
-            try {
+            val ok = try {
                 (app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(data)
+                true
             } catch (_: Exception) {
+                false
             }
+            done?.invoke(ok)
         }
+    }
+
+    private fun dirOf(ctx: Context, id: String) = File(File(ctx.cacheDir, "clip"), id.filter { it.isLetterOrDigit() }.ifEmpty { "x" })
+
+    /** O item foi apagado: tira também o arquivo servido a quem cola. */
+    fun forget(ctx: Context, id: String) {
+        dirOf(ctx, id).deleteRecursively()
+    }
+
+    /** Mantém no cache só os arquivos dos ids em `keep` (o que sobrou depois de "Limpar"). */
+    fun prune(ctx: Context, keep: Set<String>) {
+        val kept = keep.map { it.filter { c -> c.isLetterOrDigit() }.ifEmpty { "x" } }.toSet()
+        File(ctx.cacheDir, "clip").listFiles()?.filter { it.name !in kept }?.forEach { it.deleteRecursively() }
     }
 
     private fun share(ctx: Context, id: String, name: String, data: ByteArray): Uri {

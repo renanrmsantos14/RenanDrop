@@ -19,9 +19,12 @@ internal fun cleanClipName(raw: String?): String {
     return cleaned.take(120 - ext.length) + ext
 }
 
-/** Só `content://` de outro app: arquivo (`file://`) daria acesso a caminho cru, e o provedor do próprio app daria eco. */
+/**
+ * Só `content://` de outro app: arquivo (`file://`) daria acesso a caminho cru, e o provedor do próprio app daria eco.
+ * A autoridade verdadeira vem depois do último `@` (`content://0@<pkg>.files/...` é o mesmo provedor, com usuário).
+ */
 internal fun uriAllowed(scheme: String?, authority: String?, pkg: String): Boolean =
-    scheme == "content" && authority != null && authority != "$pkg.files"
+    scheme == "content" && authority != null && authority.substringAfterLast('@') != "$pkg.files"
 
 internal enum class IntakeKind { TEXT, PNG, IMAGE, FILE }
 

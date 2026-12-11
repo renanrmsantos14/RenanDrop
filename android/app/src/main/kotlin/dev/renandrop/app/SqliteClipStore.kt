@@ -116,7 +116,9 @@ class SqliteClipStore(ctx: Context, private val dir: File) : ClipStore {
     override fun copyHere(id: String, n: NewItem, size: Long, now: Long, marca: Long, blob: ByteArray?) {
         if (touch(id, n.origin, now, marca)) return
         val del = cursor(id)?.deletedAt
-        put(id, n, size, maxOf(now, (del ?: -1L) + 1), blob, marca)
+        // Sem estourar o Long se a lápide veio com hora absurda.
+        val after = if (del == null) 0L else if (del == Long.MAX_VALUE) del else del + 1
+        put(id, n, size, maxOf(now, after), blob, marca)
     }
 
     @Synchronized

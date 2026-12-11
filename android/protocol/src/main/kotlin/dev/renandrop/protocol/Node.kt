@@ -203,6 +203,12 @@ class Node private constructor(
     private val jobs = ArrayList<Job>()
     private val queues = HashMap<String, PeerQueue>()
     private val pairs = ConcurrentHashMap<String, ArrayBlockingQueue<Boolean>>()
+
+    /** Escolha de "ligar a área de transferência" dada junto da confirmação (por pedido); o padrão é ligada. */
+    private val pairClip = ConcurrentHashMap<String, Boolean>()
+
+    /** Nomes confirmados com a área de transferência desligada, até o pareamento terminar. */
+    private val pairClipOff: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val offers = ConcurrentHashMap<String, ArrayBlockingQueue<Boolean>>()
     private val recvReg = ConcurrentHashMap<String, RecvTransfer>()
     private val pairBusy = AtomicBoolean(false)
@@ -321,15 +327,19 @@ class Node private constructor(
         val reqId = "p${seq.getAndIncrement()}"
         val q = ArrayBlockingQueue<Boolean>(1)
         pairs[reqId] = q
+        pairClipOff.remove(p.peerName)
         emit(NodeEvent.PairPrompt(reqId, p.peerName, p.code, p.outgoing))
         val r = q.poll(120, TimeUnit.SECONDS) ?: false
         pairs.remove(reqId)
+        if (pairClip.remove(reqId) == false && r) pairClipOff.add(p.peerName)
         return r
     }
 
     /** Resposta da pessoa ao código mostrado em [NodeEvent.PairPrompt]. */
-    fun confirmPair(reqId: String, ok: Boolean) {
-        pairs[reqId]?.offer(ok)
+    fun confirmPair(reqId: String, ok: Boolean, clip: Boolean = true) {
+        val q = pairs[reqId] ?: return
+        pairClip[reqId] = clip
+        q.offer(ok)
     }
 
     /** Pareia com um aparelho cujos endereços já são conhecidos ([setAddresses]). O resultado vem em eventos. */
@@ -374,7 +384,9 @@ class Node private constructor(
         val id = p.id.hex()
         val clip = clip
         // Par refeito de um aparelho que estava desligado: continua desligado.
-        val keepOff = clip != null && peer(id) != null && !clip.deviceOn(id)
+        // Também fica desligado se a pessoa desligou na tela de pareamento (antes de abrir qualquer canal).
+        val off = pairClipOff.remove(p.name)
+        val keepOff = off || (clip != null && peer(id) != null && !clip.deviceOn(id))
         mutatePeers { l ->
             val old = l.firstOrNull { it.id == id }
             l.filter { it.id != id } + PairedPeer(id, p.name.trim().take(64).ifEmpty { "Aparelho" }, p.publicKey, System.currentTimeMillis(), old?.autoAccept)

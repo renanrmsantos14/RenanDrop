@@ -25,6 +25,34 @@ private const val STEADY = 30 * SEC
 private const val ECHO = 4 * SEC
 private const val HOUR_MS = 3_600_000L
 
+/** Quanto o `ts` vindo da rede pode estar à frente do relógio daqui (relógio errado do outro aparelho). */
+private const val FUTURE_MS = 5 * 60_000L
+
+/** Hora vinda da rede, limitada a agora + 5 min: um `ts` absurdo não pode fixar o item no topo nem estourar contas. */
+internal fun capTs(ts: Long, now: Long = System.currentTimeMillis()): Long = minOf(ts, now + FUTURE_MS)
+
+/**
+ * Ids que este aparelho já recusou (tipo desligado, acima do teto, sem espaço) ou que o espaço expulsou logo
+ * depois de chegar: não são pedidos de novo a cada reconexão. Só em memória, no máximo [max]; zera quando os
+ * ajustes que decidem isso mudam.
+ */
+internal class Refused(private val max: Int = 2000) {
+    private val ids = LinkedHashSet<String>()
+
+    @Synchronized
+    fun add(id: String) {
+        ids.remove(id)
+        ids.add(id)
+        while (ids.size > max) ids.remove(ids.first())
+    }
+
+    @Synchronized
+    fun has(id: String): Boolean = id in ids
+
+    @Synchronized
+    fun clear() = ids.clear()
+}
+
 /** Aparelho pareado e o estado da chave dele. */
 data class DeviceView(val id: String, val name: String, val on: Boolean, val connected: Boolean)
 
@@ -68,6 +96,7 @@ class Clip private constructor(
     private val conns = HashMap<String, ClipChannel>()
     private val dials = HashMap<String, Dial>()
     private val applied = ArrayList<Pair<String, Long>>()
+    internal val refused = Refused()
     private val clockLock = Any()
     private val settingsLock = Any()
     private val wake = Object()
@@ -179,12 +208,9 @@ class Clip private constructor(
         applied.any { (x, at) -> x == id && now - at < ECHO }
     }
 
-    /** `kind`: text, image, file ou `null` (todos). A busca olha texto e nome. */
-    fun history(query: String = "", kind: String? = null, limit: Int = 200): List<ClipItem> = try {
+    /** `kind`: text, image, file ou `null` (todos). A busca olha texto e nome. Lança se não conseguir ler (a tela avisa). */
+    fun history(query: String = "", kind: String? = null, limit: Int = 200): List<ClipItem> =
         store.history(query, kind, limit)
-    } catch (_: Exception) {
-        emptyList()
-    }
 
     fun payload(id: String): Payload? = try {
         store.get(id)?.let { it ->
@@ -237,6 +263,13 @@ class Clip private constructor(
             try {
                 store.setSetting("settings", next.toJson())
                 resumed = settings.paused && !next.paused
+                // O que decide recusar ou expulsar um item mudou: vale pedir de novo.
+                if (next.syncImages != settings.syncImages || next.syncFiles != settings.syncFiles ||
+                    next.maxBlobMb != settings.maxBlobMb || next.storeCapMb != settings.storeCapMb ||
+                    next.retentionDays != settings.retentionDays
+                ) {
+                    refused.clear()
+                }
                 settings = next
             } catch (e: Exception) {
                 error = e
@@ -551,7 +584,11 @@ class Clip private constructor(
     // ───────────── Recebimento ─────────────
 
     /** Precisa do item? (não tem, ou o outro copiou depois) */
-    internal fun needs(id: String, ts: Long): Boolean = store.hasRow(id)?.let { ts > it } ?: true
+    internal fun needs(id: String, ts: Long): Boolean {
+        if (refused.has(id)) return false
+        val t = capTs(ts)
+        return store.hasRow(id)?.let { t > it } ?: true
+    }
 
     internal fun receive(peer: String, meta: ClipMeta, payload: Payload) {
         val blob: ByteArray?
@@ -571,13 +608,24 @@ class Clip private constructor(
             }
         }
         val size = blob?.size ?: item.text.orEmpty().toByteArray().size
+        val ts = capTs(meta.ts)
         val r = try {
-            store.upsert(meta.id, item, size.toLong(), meta.ts, blob)
+            store.upsert(meta.id, item, size.toLong(), ts, blob)
+        } catch (_: OutOfMemoryError) {
+            refused.add(meta.id)
+            return
         } catch (_: Exception) {
             return
         }
         if (r == Upsert.UNCHANGED) return
         purge()
+        // O espaço ou a retenção expulsou o que acabou de chegar: não adianta pedir de novo.
+        val gone = r == Upsert.INSERTED && try {
+            store.hasRow(meta.id) == null
+        } catch (_: Exception) {
+            false
+        }
+        if (gone) refused.add(meta.id)
         if (meta.live) {
             markApplied(meta.id)
             emit(ClipEvent.Apply(meta.id, payload))

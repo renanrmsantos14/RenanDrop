@@ -453,7 +453,15 @@ class ClipPanel(
     // ───────────── Ações de um copiado ─────────────
 
     override fun copy(c: ClipItem) {
-        engine.clipCopy(c.id) { ok -> ui.toast(if (ok) "Copiado" else "Esse item não existe mais") }
+        engine.clipCopy(c.id) { r ->
+            ui.toast(
+                when (r) {
+                    ClipCopyResult.OK -> "Copiado"
+                    ClipCopyResult.GONE -> "Esse item não existe mais"
+                    ClipCopyResult.FAILED -> "Não deu para copiar. Tente de novo."
+                },
+            )
+        }
     }
 
     override fun pin(c: ClipItem) {

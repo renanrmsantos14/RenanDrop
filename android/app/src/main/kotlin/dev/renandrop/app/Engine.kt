@@ -109,6 +109,12 @@ class Engine(private val app: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "rd-engine").apply { isDaemon = true } }
     private val probes = Executors.newFixedThreadPool(4) { Thread(it, "rd-probe").apply { isDaemon = true } }
+
+    /** Só as ações da área de transferência (ligar, desligar, pausar, apagar...): uma por vez e na ordem do toque, longe das sondas de rede. */
+    private val clipIo = Executors.newSingleThreadExecutor { Thread(it, "rd-clip").apply { isDaemon = true } }
+
+    /** Miniaturas: decodificar imagem não pode atrasar uma ação do usuário. */
+    private val thumbs = Executors.newFixedThreadPool(2) { Thread(it, "rd-thumb").apply { isDaemon = true } }
     val settingsStore = SettingsStore(app)
     val notifier = Notifier(app)
     private val history = HistoryStore(File(app.filesDir, "history.json"))
@@ -433,10 +439,10 @@ class Engine(private val app: Context) {
         }
     }
 
-    fun confirmPair(reqId: String, ok: Boolean) {
+    fun confirmPair(reqId: String, ok: Boolean, clip: Boolean = true) {
         synchronized(lock) { pair = null }
         notifier.cancelPair()
-        io.execute { synchronized(lock) { node }?.confirmPair(reqId, ok) }
+        io.execute { synchronized(lock) { node }?.confirmPair(reqId, ok, clip) }
         publishSoon()
     }
 
@@ -632,6 +638,7 @@ class Engine(private val app: Context) {
             is ClipEvent.Apply -> try {
                 ClipSystem.set(app, ClipSystem.build(app, e.id, e.payload))
             } catch (_: Exception) {
+            } catch (_: OutOfMemoryError) {
             }
         }
     }
@@ -649,7 +656,7 @@ class Engine(private val app: Context) {
 
     private fun clip(): Clip? = synchronized(lock) { node }?.clip
 
-    private fun <T> clipTask(default: T, cb: (T) -> Unit, f: (Clip) -> T) = probes.execute {
+    private fun <T> clipTask(default: T, cb: (T) -> Unit, f: (Clip) -> T) = clipIo.execute {
         val r = try {
             clip()?.let(f) ?: default
         } catch (_: Exception) {
@@ -679,7 +686,7 @@ class Engine(private val app: Context) {
     }
 
     /** Miniatura de uma imagem (ou arquivo de imagem) do histórico, reduzida a `px` ao ler. Fora da thread principal; `cb(null)` = sem miniatura. */
-    fun clipThumb(id: String, px: Int, cb: (android.graphics.Bitmap?) -> Unit) = probes.execute {
+    fun clipThumb(id: String, px: Int, cb: (android.graphics.Bitmap?) -> Unit) = thumbs.execute {
         val bmp = try {
             val bytes = when (val p = clip()?.payload(id)) {
                 is Payload.Image -> p.png
@@ -704,44 +711,71 @@ class Engine(private val app: Context) {
         io.execute { refreshClip(); publishSoon() }
     }
 
-    /** Põe o item na área de transferência do sistema e o sobe ao topo (vai aos aparelhos ligados). `cb(false)` = sumiu. */
-    fun clipCopy(id: String, cb: (Boolean) -> Unit = {}) = probes.execute {
+    /** Põe o item na área de transferência do sistema e o sobe ao topo (vai aos aparelhos ligados). */
+    fun clipCopy(id: String, cb: (ClipCopyResult) -> Unit = {}) = clipIo.execute {
         val c = clip()
-        val data = try {
-            c?.payload(id)?.let { ClipSystem.build(app, id, it) }
+        val payload = try {
+            c?.payload(id)
         } catch (_: Exception) {
             null
         }
-        if (c != null && data != null) {
-            c.markApplied(id)
-            ClipSystem.set(app, data)
-            try {
-                c.touch(id)
+        if (c == null || payload == null) {
+            main.post { cb(ClipCopyResult.GONE) }
+        } else {
+            val data = try {
+                ClipSystem.build(app, id, payload)
             } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            if (data == null) {
+                main.post { cb(ClipCopyResult.FAILED) }
+            } else {
+                c.markApplied(id)
+                ClipSystem.set(app, data) { ok ->
+                    if (ok) {
+                        clipIo.execute {
+                            try {
+                                c.touch(id)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    cb(if (ok) ClipCopyResult.OK else ClipCopyResult.FAILED)
+                }
             }
         }
-        main.post { cb(data != null) }
     }
 
-    fun clipPin(id: String, pinned: Boolean) = probes.execute {
+    fun clipPin(id: String, pinned: Boolean) = clipIo.execute {
         try {
             clip()?.pin(id, pinned)
         } catch (_: Exception) {
         }
     }
 
-    fun clipDelete(id: String) = probes.execute {
+    fun clipDelete(id: String) = clipIo.execute {
         try {
             clip()?.delete(id)
+            ClipSystem.forget(app, id)
         } catch (_: Exception) {
         }
     }
 
     /** Apaga o que não está fixado; devolve quantos. */
-    fun clipClear(cb: (Int) -> Unit = {}) = clipTask(0, cb) { it.clear() }
+    fun clipClear(cb: (Int) -> Unit = {}) = clipTask(0, cb) { c ->
+        val n = c.clear()
+        // Só os fixados ficam: o resto some também do cache de arquivos servidos a quem cola.
+        try {
+            ClipSystem.prune(app, c.history(limit = Int.MAX_VALUE).map { it.id }.toSet())
+        } catch (_: Exception) {
+        }
+        n
+    }
 
     /** Liga ou desliga a área de transferência com um aparelho pareado. `cb(null)` = deu certo, senão o motivo. */
-    fun clipSetDevice(id: String, on: Boolean, cb: (String?) -> Unit = {}) = probes.execute {
+    fun clipSetDevice(id: String, on: Boolean, cb: (String?) -> Unit = {}) = clipIo.execute {
         val c = clip()
         val err = if (c == null) CLIP_CLOSED else try {
             c.setDevice(id, on)
@@ -756,7 +790,7 @@ class Engine(private val app: Context) {
     fun clipSetPaused(paused: Boolean, cb: (String?) -> Unit = {}) = clipUpdateSettings({ it.copy(paused = paused) }, cb)
 
     /** Ajustes (retenção, imagens, arquivos, tetos). `cb(null)` = gravou, senão o motivo. */
-    fun clipUpdateSettings(f: (ClipSettings) -> ClipSettings, cb: (String?) -> Unit = {}) = probes.execute {
+    fun clipUpdateSettings(f: (ClipSettings) -> ClipSettings, cb: (String?) -> Unit = {}) = clipIo.execute {
         val c = clip()
         val err = if (c == null) CLIP_CLOSED else try {
             c.updateSettings(f)

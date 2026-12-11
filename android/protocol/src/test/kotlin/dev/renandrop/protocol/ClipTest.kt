@@ -8,7 +8,9 @@ import dev.renandrop.protocol.clip.MemoryClipStore
 import dev.renandrop.protocol.clip.NewItem
 import dev.renandrop.protocol.clip.Payload
 import dev.renandrop.protocol.clip.Upsert
+import dev.renandrop.protocol.clip.Refused
 import dev.renandrop.protocol.clip.backoff
+import dev.renandrop.protocol.clip.capTs
 import dev.renandrop.protocol.clip.contentId
 import dev.renandrop.protocol.clip.pngPixels
 import dev.renandrop.protocol.clip.safeName
@@ -280,6 +282,58 @@ class ClipTest {
         b.copy("B depois")
         a.gets("B depois")
         assertFalse(a.has("B pausa"))
+    }
+
+    @Test
+    fun pareamentoComAreaDeTransferenciaDesligadaFicaDesligado() = withTmp("clip-par-off") { tmp ->
+        val a = ClipNode("A", tmp)
+        val b = ClipNode("B", tmp)
+        use(a, b) {
+            for (n in listOf(a, b)) n.ev.all.clear()
+            a.node.pair(listOf(b.addr))
+            a.node.confirmPair(a.ev.await<NodeEvent.PairPrompt>().reqId, true, clip = false)
+            b.node.confirmPair(b.ev.await<NodeEvent.PairPrompt>().reqId, true)
+            for (n in listOf(a, b)) assertTrue(n.ev.await<NodeEvent.PairDone>().ok)
+            assertFalse(a.clip.deviceOn(b.id))
+            assertTrue(b.clip.deviceOn(a.id))
+        }
+    }
+
+    @Test
+    fun itemRecusadoNaoEPedidoDeNovo() = duo("clip-recusado") { a, b ->
+        b.clip.updateSettings { it.copy(syncImages = false) }
+        val id = assertNotNull(a.clip.localCopy(LocalCopy.image(png(100, 100, 2_000))))
+        waitUntil(30_000, "B recusar a imagem") { b.clip.refused.has(id) }
+        // Nem o inventário nem o aviso ao vivo pedem de novo.
+        assertFalse(b.clip.needs(id, System.currentTimeMillis()))
+        assertEquals(0, b.clip.history(kind = "image").size)
+        // Ajuste que decide a recusa mudou: vale pedir de novo.
+        b.clip.updateSettings { it.copy(syncImages = true) }
+        assertTrue(b.clip.needs(id, System.currentTimeMillis()))
+    }
+
+    @Test
+    fun memoriaDeRecusadosTemLimite() {
+        val r = Refused(max = 3)
+        for (i in 1..5) r.add("id$i")
+        assertFalse(r.has("id1") || r.has("id2"))
+        assertTrue(r.has("id3") && r.has("id5"))
+        r.clear()
+        assertFalse(r.has("id5"))
+    }
+
+    @Test
+    fun horaDaRedeNaoPassaDeAgoraMais5Min() {
+        assertEquals(1_000L + 300_000, capTs(Long.MAX_VALUE, now = 1_000))
+        assertEquals(500L, capTs(500, now = 1_000))
+        // Lápide com hora no limite do Long: copiar de novo não estoura.
+        val s = MemoryClipStore()
+        val id = "a".repeat(32)
+        val n = NewItem("text", "", "text/plain", "x", "eu")
+        s.upsert(id, n, 1, Long.MAX_VALUE, null)
+        s.delete(id, 5)
+        s.copyHere(id, n, 1, now = 10, marca = 10, blob = null)
+        assertEquals(Long.MAX_VALUE, s.history("", null, 10).firstOrNull()?.ts)
     }
 
     @Test

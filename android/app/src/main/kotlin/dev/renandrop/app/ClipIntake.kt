@@ -46,15 +46,21 @@ object ClipIntake {
         val name = cleanClipName(raw?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment)
         val bytes = try {
             cr.openInputStream(uri)?.use { readCapped(it, capBytes) } ?: return Result(null, "Não consegui abrir o conteúdo.")
+        } catch (_: OutOfMemoryError) {
+            return Result(null, "Sem memória para ler o conteúdo.")
         } catch (_: Exception) {
             return Result(null, "Não consegui ler o conteúdo.")
         } ?: return Result(null, "Grande demais (limite de ${capBytes / 1048576} MB).")
         if (bytes.isEmpty()) return Result(null, "O conteúdo está vazio.")
-        return when (intakeKind(mime, name, bytes.size)) {
-            IntakeKind.PNG -> Result(LocalCopy.image(bytes))
-            IntakeKind.IMAGE -> Result(toPng(bytes, capBytes)?.let { LocalCopy.image(it) } ?: LocalCopy.file(name, mime, bytes))
-            IntakeKind.TEXT -> Result(LocalCopy.text(String(bytes, Charsets.UTF_8)))
-            IntakeKind.FILE -> Result(LocalCopy.file(name, mime, bytes))
+        return try {
+            when (intakeKind(mime, name, bytes.size)) {
+                IntakeKind.PNG -> Result(LocalCopy.image(bytes))
+                IntakeKind.IMAGE -> Result(toPng(bytes, capBytes)?.let { LocalCopy.image(it) } ?: LocalCopy.file(name, mime, bytes))
+                IntakeKind.TEXT -> Result(LocalCopy.text(String(bytes, Charsets.UTF_8)))
+                IntakeKind.FILE -> Result(LocalCopy.file(name, mime, bytes))
+            }
+        } catch (_: OutOfMemoryError) {
+            Result(null, "Sem memória para ler o conteúdo.")
         }
     }
 

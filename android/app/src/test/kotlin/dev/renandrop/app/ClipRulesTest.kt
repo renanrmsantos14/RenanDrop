@@ -36,6 +36,10 @@ class ClipRulesTest {
         assertFalse(uriAllowed("http", "exemplo.com", "dev.renandrop.app"))
         assertFalse(uriAllowed("content", "dev.renandrop.app.files", "dev.renandrop.app"))
         assertFalse(uriAllowed("content", null, "dev.renandrop.app"))
+        // Com usuário na frente: é o mesmo provedor do app.
+        assertFalse(uriAllowed("content", "0@dev.renandrop.app.files", "dev.renandrop.app"))
+        assertFalse(uriAllowed("content", "x@y@dev.renandrop.app.files", "dev.renandrop.app"))
+        assertTrue(uriAllowed("content", "dev.renandrop.app.files@outro.provedor", "dev.renandrop.app"))
         assertFalse(uriAllowed(null, "x", "dev.renandrop.app"))
     }
 

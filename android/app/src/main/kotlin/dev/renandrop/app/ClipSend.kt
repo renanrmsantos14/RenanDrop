@@ -23,6 +23,27 @@ private fun Context.say(r: ClipSendResult) {
     ui.post { Toast.makeText(app, "${r.title}. ${r.sub}", Toast.LENGTH_SHORT).show() }
 }
 
+private fun Context.sayFailure(e: Throwable) =
+    say(
+        ClipSendResult(
+            ClipOutcome.ERROR, "Não enviado",
+            if (e is OutOfMemoryError) "Sem memória para ler o conteúdo." else e.message ?: "Erro inesperado",
+        ),
+    )
+
+/** Junta os resultados de vários envios (um por item) num aviso só. */
+internal fun mergeSendResults(rs: List<ClipSendResult>): ClipSendResult {
+    val ok = rs.filter { it.outcome != ClipOutcome.ERROR }
+    if (ok.isEmpty()) return rs.firstOrNull() ?: ClipSendResult(ClipOutcome.ERROR, "Nada para enviar", "Conteúdo ignorado ou acima do limite")
+    val head = ok.firstOrNull { it.outcome == ClipOutcome.SENT } ?: ok.first()
+    val bad = rs.size - ok.size
+    return when (bad) {
+        0 -> head
+        1 -> head.copy(sub = "${head.sub}. 1 item não foi enviado")
+        else -> head.copy(sub = "${head.sub}. $bad itens não foram enviados")
+    }
+}
+
 /**
  * Atividade transparente: o Android 10+ só deixa ler a área de transferência com uma janela em primeiro plano,
  * então o bloco e a notificação abrem esta, que lê, envia, avisa por um aviso curto e fecha.
@@ -46,15 +67,23 @@ class SendClipboardActivity : Activity() {
             null
         }
         Thread({
+            val engine = ctx.engine
+            var r: ClipIntake.Result? = null
             try {
-                val engine = ctx.engine
                 val cap = engine.awaitClip(6_000)?.settings()?.maxBlob ?: engine.clipMaxBytes()
-                val r = ClipIntake.fromClip(ctx, clip, cap)
-                ctx.say(engine.sendCopies(listOfNotNull(r.copy), listOfNotNull(r.error)))
-            } catch (e: Exception) {
-                ctx.say(ClipSendResult(ClipOutcome.ERROR, "Não enviado", e.message ?: "Erro inesperado"))
+                r = ClipIntake.fromClip(ctx, clip, cap)
+            } catch (e: Throwable) {
+                ctx.sayFailure(e)
             }
+            // O conteúdo já foi lido: a janela não precisa esperar a rede (o envio segue no motor, o aviso sai pelo contexto do app).
             ui.post { if (!isFinishing) finish() }
+            if (r != null) {
+                try {
+                    ctx.say(engine.sendCopies(listOfNotNull(r.copy), listOfNotNull(r.error)))
+                } catch (e: Throwable) {
+                    ctx.sayFailure(e)
+                }
+            }
         }, "clip-send").start()
     }
 }
@@ -84,18 +113,25 @@ class ShareClipActivity : Activity() {
             try {
                 val engine = ctx.engine
                 val cap = engine.awaitClip(6_000)?.settings()?.maxBlob ?: engine.clipMaxBytes()
-                val copies = ArrayList<LocalCopy>()
-                val errors = ArrayList<String>()
-                if (!text.isNullOrBlank() && uris.isEmpty()) copies.add(LocalCopy.text(text))
+                val results = ArrayList<ClipSendResult>()
+                if (!text.isNullOrBlank() && uris.isEmpty()) results.add(engine.sendCopies(listOf(LocalCopy.text(text)), emptyList()))
+                // Um item por vez: lê, envia e solta antes do próximo, para vários arquivos grandes não ficarem juntos na memória.
                 for (u in uris) {
-                    val r = ClipIntake.fromUri(ctx, u, mime, cap)
-                    r.copy?.let { copies.add(it) }
-                    r.error?.let { errors.add(it) }
+                    try {
+                        val r = ClipIntake.fromUri(ctx, u, mime, cap)
+                        results.add(engine.sendCopies(listOfNotNull(r.copy), listOfNotNull(r.error)))
+                    } catch (e: Throwable) {
+                        results.add(
+                            ClipSendResult(
+                                ClipOutcome.ERROR, "Não enviado",
+                                if (e is OutOfMemoryError) "Sem memória para ler o conteúdo." else e.message ?: "Erro inesperado",
+                            ),
+                        )
+                    }
                 }
-                if (copies.isEmpty() && errors.isEmpty()) errors.add("Nada para enviar.")
-                ctx.say(engine.sendCopies(copies, errors))
-            } catch (e: Exception) {
-                ctx.say(ClipSendResult(ClipOutcome.ERROR, "Não enviado", e.message ?: "Erro inesperado"))
+                ctx.say(if (results.isEmpty()) engine.sendCopies(emptyList(), listOf("Nada para enviar.")) else mergeSendResults(results))
+            } catch (e: Throwable) {
+                ctx.sayFailure(e)
             }
             // A atividade segue aberta até aqui: a permissão de leitura dos URIs compartilhados vale enquanto ela existe.
             ui.post { if (!isFinishing) finish() }

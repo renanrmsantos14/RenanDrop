@@ -44,8 +44,19 @@ internal class ClipChannel(
 
     /** Item em blocos chegando. O espaço só é reservado quando o primeiro bloco chega. */
     private class Assembly(val raw: ByteArray, val meta: ClipMeta) {
-        val buf: ByteArray by lazy(LazyThreadSafetyMode.NONE) { ByteArray(meta.size.toInt()) }
+        /** Cresce conforme os blocos chegam (nunca passa do tamanho declarado): um tamanho mentido não aloca tudo de uma vez. */
+        var buf = ByteArray(0)
         var got = 0
+
+        fun append(src: ByteArray, off: Int, n: Int) {
+            val need = got + n
+            if (need > buf.size) {
+                val grown = maxOf(need.toLong(), buf.size * 2L, 64L * 1024)
+                buf = buf.copyOf(minOf(grown, meta.size).toInt())
+            }
+            System.arraycopy(src, off, buf, got, n)
+            got += n
+        }
     }
 
     private val queue = ArrayDeque<Out>()
@@ -227,7 +238,12 @@ internal class ClipChannel(
             "image", "file" -> {
                 val wanted = if (meta.kind == "image") s.syncImages else s.syncFiles && safeName(meta.name)
                 val mimeOk = meta.mime.toByteArray().size <= 127 && meta.mime.none { it.isISOControl() }
-                if (wanted && mimeOk && meta.size in 1..s.maxBlob.toLong()) asm = Assembly(meta.id.unhex(), meta)
+                if (wanted && mimeOk && meta.size in 1..s.maxBlob.toLong()) {
+                    asm = Assembly(meta.id.unhex(), meta)
+                } else if (mimeOk && meta.size > 0 && (!wanted || meta.size > s.maxBlob.toLong())) {
+                    // Tipo desligado ou acima do teto: não pedir de novo a cada reconexão (zera quando os ajustes mudam).
+                    clip.refused.add(meta.id)
+                }
             }
         }
     }
@@ -239,12 +255,22 @@ internal class ClipChannel(
         val pos = (16 until CHUNK_HEAD).fold(0) { acc, i -> (acc shl 8) or (b[off + i].toInt() and 0xff) }
         val n = len - CHUNK_HEAD
         if (pos != a.got || n == 0 || n > a.meta.size - a.got) throw ProtocolException("bloco fora de ordem")
-        System.arraycopy(b, off + CHUNK_HEAD, a.buf, a.got, n)
-        a.got += n
+        try {
+            a.append(b, off + CHUNK_HEAD, n)
+        } catch (_: OutOfMemoryError) {
+            // Sem memória para este item: recusa e segue (os blocos que faltam caem em "resto de um item recusado").
+            asm = null
+            clip.refused.add(a.meta.id)
+            return
+        }
         check()
         if (a.got.toLong() == a.meta.size) {
             asm = null
-            finish(a)
+            try {
+                finish(a)
+            } catch (_: OutOfMemoryError) {
+                clip.refused.add(a.meta.id)
+            }
         }
     }
 

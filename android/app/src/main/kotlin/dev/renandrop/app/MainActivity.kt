@@ -771,8 +771,17 @@ class MainActivity : Activity(), RowActions {
             ui.text(Format.code(p.code), 40f, ui.p.accent, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.1f },
             ui.lp(top = 16),
         )
+        var clipOn = true
+        box.addView(
+            ui.switchRow(
+                "Ligar a área de transferência",
+                "Textos, imagens e arquivos copiados passam a ser trocados com este aparelho, nos dois lados. Dá para desligar depois no cartão dele.",
+                true,
+            ) { clipOn = it },
+            ui.lp(top = 16),
+        )
         val col = ui.vbox()
-        col.addView(ui.button("É o mesmo código", Ui.Kind.PRIMARY) { engine.confirmPair(p.reqId, true) })
+        col.addView(ui.button("É o mesmo código", Ui.Kind.PRIMARY) { engine.confirmPair(p.reqId, true, clipOn) })
         col.addView(ui.button("Não é o mesmo", Ui.Kind.DANGER) { engine.confirmPair(p.reqId, false) }, ui.lp(top = 8))
         box.addView(col, ui.lp(top = 16))
         pairKey = p.reqId

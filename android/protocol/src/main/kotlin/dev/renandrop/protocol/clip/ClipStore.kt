@@ -104,6 +104,13 @@ interface ClipStore {
 }
 
 /** Histórico em memória (testes) e referência do comportamento. */
+/** `deletedAt + 1` (ou 0 se nunca foi apagado) sem estourar o `Long`. */
+internal fun afterDeleted(deletedAt: Long?): Long = when {
+    deletedAt == null -> 0L
+    deletedAt == Long.MAX_VALUE -> deletedAt
+    else -> deletedAt + 1
+}
+
 class MemoryClipStore : ClipStore {
     private class Row(
         var n: NewItem,
@@ -150,7 +157,7 @@ class MemoryClipStore : ClipStore {
     @Synchronized
     override fun copyHere(id: String, n: NewItem, size: Long, now: Long, marca: Long, blob: ByteArray?) {
         if (touch(id, n.origin, now, marca)) return
-        val ts = maxOf(now, (rows[id]?.deletedAt ?: -1L) + 1)
+        val ts = maxOf(now, afterDeleted(rows[id]?.deletedAt))
         rows[id] = Row(n, size, ts, blob, copiadoAqui = marca)
     }
 
