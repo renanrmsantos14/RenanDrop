@@ -119,7 +119,7 @@ settings_clip() {
     shot "ajustes-clip$1" 2
     # A seção precisa estar na tela rolada: sem ela o print não prova nada.
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
-    if ! adb exec-out cat /sdcard/ui.xml 2>/dev/null | grep -q "ÁREA DE TRANSFERÊNCIA"; then
+    if ! adb exec-out cat /sdcard/ui.xml 2>/dev/null | grep -q "Compartilhar imagens"; then
       echo "ERRO: seção \"ÁREA DE TRANSFERÊNCIA\" não apareceu em ajustes-clip$1" >&2
       adb shell input keyevent KEYCODE_BACK
       return 1

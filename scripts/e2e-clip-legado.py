@@ -67,7 +67,7 @@ def inicio(apagar=False):
     if WIN:
         import winreg
         chave = r"Software\Microsoft\Windows\CurrentVersion\Run"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, chave, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, chave, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
             try:
                 if apagar:
                     return winreg.DeleteValue(k, "RenanClip")

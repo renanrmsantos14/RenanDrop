@@ -375,10 +375,15 @@ class ClipTest {
         settle()
         assertTrue(!b.has("sem par A") && !a.has("sem par B"))
 
-        // Desligado por escolha e pareado de novo: continua desligado.
+        // Desligado e pareado de novo: vale a escolha feita no pareamento, e o passado não vai.
         b.clip.setDevice(a.id, false)
+        a.copy("enquanto desligado")
         pair(a, b)
-        assertFalse(b.clip.deviceOn(a.id))
+        assertTrue(b.clip.deviceOn(a.id))
+        linked(a, b)
+        a.copy("ligado de novo")
+        b.gets("ligado de novo")
+        assertFalse(b.has("enquanto desligado"))
     }
 
     @Test
