@@ -104,10 +104,16 @@ jobs:
         run: |
           mkdir -p dist
           cp target/release/renandrop.exe dist/renandrop-windows-x86_64.exe
+      - name: Instalador (Velopack)
+        shell: bash
+        run: scripts/pack-windows.sh target/release/renandrop.exe "${{ needs.versao.outputs.versao }}" dist
       - uses: actions/upload-artifact@v4
         with:
-          name: renandrop-windows-x86_64.exe
-          path: dist/renandrop-windows-x86_64.exe
+          name: renandrop-windows
+          path: |
+            dist/renandrop-windows-x86_64.exe
+            dist/RenanDrop-win-Setup.exe
+            dist/RenanDrop-*-full.nupkg
           if-no-files-found: error
 
   android:
@@ -207,16 +213,19 @@ jobs:
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
           printf %s "$RELEASE_ED25519_KEY" > "$key"
-          for f in renandrop-linux-x86_64 renandrop-windows-x86_64.exe; do
+          # O .nupkg é o que o app instalado baixa; o .exe solto atende quem ainda usa o portátil.
+          pacote="RenanDrop-$VERSAO-full.nupkg"
+          assinados=(renandrop-linux-x86_64 renandrop-windows-x86_64.exe "$pacote")
+          for f in "${assinados[@]}"; do
             "$cli" sign "$f" --key "$key" --version "$VERSAO"
             # Confere com a chave pública embutida no código: pega segredo errado antes de publicar.
             "$cli" verify "$f" --version "$VERSAO"
           done
           # APK só entra se foi gerado (sem segredos ANDROID_* ele é pulado).
-          binarios=(renandrop-linux-x86_64 renandrop-windows-x86_64.exe)
+          binarios=("${assinados[@]}" RenanDrop-win-Setup.exe)
           [ -f RenanDrop.apk ] && binarios+=(RenanDrop.apk)
           sha256sum "${binarios[@]}" > SHA256SUMS
-          arquivos=("${binarios[@]}" renandrop-linux-x86_64.sig renandrop-windows-x86_64.exe.sig SHA256SUMS)
+          arquivos=("${binarios[@]}" "${assinados[@]/%/.sig}" SHA256SUMS)
           [ -f RenanDrop.apk ] && arquivos+=(RenanDrop.apk.version)
           gh release create "v$VERSAO" "${arquivos[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$SHA" \

@@ -15,16 +15,45 @@ pub(crate) fn sem_janela(c: &mut Command) -> &mut Command {
     c
 }
 
+#[cfg(windows)]
+const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const MENUS: [&str; 2] = [
+    r"HKCU\Software\Classes\*\shell\RenanDrop",
+    r"HKCU\Software\Classes\Directory\shell\RenanDrop",
+];
+
+/// Há entrada de início com o Windows (da cópia instalada ou do portátil antigo)?
+#[cfg(windows)]
+pub fn has_autostart() -> bool {
+    sem_janela(Command::new("reg").args(["query", RUN, "/v", "RenanDrop"]))
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Ao desinstalar: tira o início com o Windows e o menu de contexto.
+#[cfg(windows)]
+pub fn remove_all() {
+    reg_delete(&[RUN, "/v", "RenanDrop"]);
+    for base in MENUS {
+        reg_delete(&[base]);
+    }
+}
+
+#[cfg(windows)]
+fn reg_delete(args: &[&str]) {
+    let mut c = Command::new("reg");
+    c.arg("delete").args(args).arg("/f");
+    let _ = sem_janela(&mut c).status();
+}
+
 /// Instala o menu de contexto para o executável atual. Idempotente: reescreve se o caminho mudou.
 pub fn install_context_menu(exe: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         let exe = exe.display();
         let cmd = format!("\"{exe}\" --send \"%1\"");
-        for base in [
-            r"HKCU\Software\Classes\*\shell\RenanDrop",
-            r"HKCU\Software\Classes\Directory\shell\RenanDrop",
-        ] {
+        for base in MENUS {
             reg(&[base, "/ve", "/d", "Enviar com RenanDrop"])?;
             reg(&[base, "/v", "Icon", "/d", &exe.to_string()])?;
             reg(&[&format!(r"{base}\command"), "/ve", "/d", &cmd])?;
@@ -48,19 +77,16 @@ pub fn install_context_menu(exe: &Path) -> Result<()> {
 pub fn set_autostart(exe: &Path, on: bool) -> Result<()> {
     #[cfg(windows)]
     {
-        let chave = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
         if on {
             reg(&[
-                chave,
+                RUN,
                 "/v",
                 "RenanDrop",
                 "/d",
                 &format!("\"{}\" --hidden", exe.display()),
             ])
         } else {
-            let _ =
-                sem_janela(Command::new("reg").args(["delete", chave, "/v", "RenanDrop", "/f"]))
-                    .status();
+            reg_delete(&[RUN, "/v", "RenanDrop"]);
             Ok(())
         }
     }

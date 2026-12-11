@@ -11,6 +11,8 @@ App pessoal leve da família Renan* (RenanTalk, RenanSkip): envia arquivos e pas
 
 Versão `v0.0.0` (o PATCH sobe a cada build de publicação). O app do PC procura atualizações no último release do GitHub e só instala binário com assinatura válida (`docs/release.md`).
 
+No Windows, instale pelo `RenanDrop-win-Setup.exe` do [último release](https://github.com/renanrmsantos14/RenanDrop/releases/latest): ele cria o atalho no menu Iniciar, abre com o Windows e avisa quando há versão nova.
+
 ## Estrutura
 | Pasta | O que é |
 |---|---|

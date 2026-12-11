@@ -135,3 +135,39 @@ jobs:
           name: clip-windows-e2e
           path: e2e-out/
           if-no-files-found: warn
+
+  # Instalador no Windows: portátil em Downloads, Setup por cima, atualização assinada (e a
+  # adulterada recusada) e desinstalação. Build de depuração: só ele aceita release falso.
+  instalador-windows-e2e:
+    name: instalador (Windows, ponta a ponta)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build e pacote (versão atual e a seguinte)
+        shell: bash
+        run: |
+          set -euo pipefail
+          versao() { python -c "import json; print(json.load(open('app/version.json'))['version'])"; }
+          cargo build -p renandrop -p renandrop-core --bins --locked
+          mkdir -p e2e-bin e2e-out
+          cp target/debug/renandrop.exe target/debug/renandrop-cli.exe e2e-bin/
+          scripts/pack-windows.sh target/debug/renandrop.exe "$(versao)" pac-a
+          pip install -q tzdata  # o Windows não traz os fusos que o bump usa
+          python scripts/bump-version.py
+          cargo build -p renandrop
+          scripts/pack-windows.sh target/debug/renandrop.exe "$(versao)" pac-b
+          echo "VB=$(versao)" >> "$GITHUB_ENV"
+      - name: Teste ponta a ponta
+        shell: bash
+        run: PYTHONUTF8=1 python scripts/e2e-instalador-windows.py e2e-bin/renandrop.exe e2e-bin/renandrop-cli.exe pac-a pac-b "$VB" e2e-out
+      - name: Publicar logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows-e2e
+          path: |
+            e2e-out/*.log
+          if-no-files-found: warn
