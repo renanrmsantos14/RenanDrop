@@ -201,6 +201,9 @@ internal class ClipChannel(
         }
     }
 
+    /** Ids que estouraram a memória nesta conexão: não pedidos de novo aqui (nada vai para a recusa permanente). */
+    private val oom = HashSet<String>()
+
     private fun onMsg(m: ClipMsg) {
         when (m) {
             ClipMsg.Ping -> post(Out.M(ClipMsg.Pong))
@@ -208,14 +211,18 @@ internal class ClipChannel(
             is ClipMsg.Inv -> {
                 val cutoff = System.currentTimeMillis() - clip.settings().retentionDays * DAY_MS
                 val ids = m.items.take(INVENTORY * 2)
-                    .filter { (id, ts) -> validCode(id) && ts >= cutoff && clip.needs(id, ts) }
+                    .filter { (id, ts) -> validCode(id) && ts >= cutoff && id !in oom && clip.needs(id, ts) }
                     .map { it.first }
                 if (ids.isNotEmpty()) post(Out.M(ClipMsg.Want(ids)))
             }
             is ClipMsg.Want -> m.ids.take(INVENTORY * 2).forEach { sendItem(it, false) }
             is ClipMsg.Item -> {
                 asm = null // o anterior, se incompleto, é descartado
-                onClip(m.meta)
+                try {
+                    onClip(m.meta)
+                } catch (_: OutOfMemoryError) {
+                    oom.add(m.meta.id)
+                }
             }
         }
     }
@@ -224,8 +231,8 @@ internal class ClipChannel(
     private fun onClip(received: ClipMeta) {
         if (!validCode(received.id)) return
         // Ao vivo = acabou de ser copiado: vale a hora daqui, e o relógio do outro não importa.
-        val meta = if (received.live) received.copy(ts = maxOf(received.ts, System.currentTimeMillis())) else received
-        if (!clip.needs(meta.id, meta.ts)) return
+        val meta = if (received.live) received.copy(ts = System.currentTimeMillis()) else received
+        if (!clip.needs(meta.id, meta.ts, inv = false)) return
         val s = clip.settings()
         when (meta.kind) {
             "text" -> {
@@ -242,7 +249,7 @@ internal class ClipChannel(
                     asm = Assembly(meta.id.unhex(), meta)
                 } else if (mimeOk && meta.size > 0 && (!wanted || meta.size > s.maxBlob.toLong())) {
                     // Tipo desligado ou acima do teto: não pedir de novo a cada reconexão (zera quando os ajustes mudam).
-                    clip.refused.add(meta.id)
+                    clip.refused.add(meta.id, meta.ts)
                 }
             }
         }
@@ -260,7 +267,7 @@ internal class ClipChannel(
         } catch (_: OutOfMemoryError) {
             // Sem memória para este item: recusa e segue (os blocos que faltam caem em "resto de um item recusado").
             asm = null
-            clip.refused.add(a.meta.id)
+            oom.add(a.meta.id)
             return
         }
         check()
@@ -269,7 +276,7 @@ internal class ClipChannel(
             try {
                 finish(a)
             } catch (_: OutOfMemoryError) {
-                clip.refused.add(a.meta.id)
+                oom.add(a.meta.id)
             }
         }
     }
@@ -280,7 +287,11 @@ internal class ClipChannel(
         if (contentId(a.meta.kind, if (image) "" else a.meta.name, a.buf) != a.meta.id) return
         val payload = if (image) {
             val px = pngPixels(a.buf)
-            if (px == null || px !in 1..MAX_PIXELS) return
+            if (px == null || px !in 1..MAX_PIXELS) {
+                // Hash conferido acima: o conteúdo é mesmo este e não serve; não pedir de novo.
+                clip.refused.add(a.meta.id, a.meta.ts)
+                return
+            }
             Payload.Image(a.buf)
         } else {
             Payload.File(a.meta.name, a.meta.mime, a.buf)

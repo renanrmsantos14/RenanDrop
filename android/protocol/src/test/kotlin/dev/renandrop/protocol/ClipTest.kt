@@ -11,6 +11,7 @@ import dev.renandrop.protocol.clip.Upsert
 import dev.renandrop.protocol.clip.Refused
 import dev.renandrop.protocol.clip.backoff
 import dev.renandrop.protocol.clip.capTs
+import dev.renandrop.protocol.clip.wantsTs
 import dev.renandrop.protocol.clip.contentId
 import dev.renandrop.protocol.clip.pngPixels
 import dev.renandrop.protocol.clip.safeName
@@ -305,21 +306,38 @@ class ClipTest {
         val id = assertNotNull(a.clip.localCopy(LocalCopy.image(png(100, 100, 2_000))))
         waitUntil(30_000, "B recusar a imagem") { b.clip.refused.has(id) }
         // Nem o inventário nem o aviso ao vivo pedem de novo.
-        assertFalse(b.clip.needs(id, System.currentTimeMillis()))
+        assertFalse(b.clip.needs(id, 1L))
         assertEquals(0, b.clip.history(kind = "image").size)
         // Ajuste que decide a recusa mudou: vale pedir de novo.
         b.clip.updateSettings { it.copy(syncImages = true) }
-        assertTrue(b.clip.needs(id, System.currentTimeMillis()))
+        assertTrue(b.clip.needs(id, 1L))
     }
 
     @Test
     fun memoriaDeRecusadosTemLimite() {
         val r = Refused(max = 3)
-        for (i in 1..5) r.add("id$i")
+        for (i in 1..5) r.add("id$i", 1L)
         assertFalse(r.has("id1") || r.has("id2"))
         assertTrue(r.has("id3") && r.has("id5"))
         r.clear()
         assertFalse(r.has("id5"))
+    }
+
+    @Test
+    fun recusaSoVaiAteAHoraRecusada() {
+        val r = Refused()
+        r.add("x", 100L)
+        assertTrue(r.blocks("x", 100L) && r.blocks("x", 50L))
+        assertFalse(r.blocks("x", 101L))
+    }
+
+    @Test
+    fun horaAbsurdaDaRedeComLinhaOuLapideNaoBaixaDeNovo() {
+        assertTrue(wantsTs(Long.MAX_VALUE, null, now = 1_000))
+        assertFalse(wantsTs(Long.MAX_VALUE, 1_000L + 300_000, now = 1_000))
+        assertFalse(wantsTs(1_000L + 300_001, 5L, now = 1_000))
+        assertTrue(wantsTs(900L, 500L, now = 1_000))
+        assertFalse(wantsTs(500L, 500L, now = 1_000))
     }
 
     @Test

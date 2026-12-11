@@ -112,11 +112,13 @@ class ShareClipActivity : Activity() {
                 val cap = engine.awaitClip(6_000)?.settings()?.maxBlob ?: engine.clipMaxBytes()
                 val results = ArrayList<ClipSendResult>()
                 if (!text.isNullOrBlank() && uris.isEmpty()) results.add(engine.sendCopies(listOf(LocalCopy.text(text)), emptyList()))
+                // Espera a conexão uma só vez; os itens seguem sem nova espera.
+                if (uris.isNotEmpty()) engine.awaitClipConnection()
                 // Um item por vez: lê, envia e solta antes do próximo, para vários arquivos grandes não ficarem juntos na memória.
                 for (u in uris) {
                     try {
                         val r = ClipIntake.fromUri(ctx, u, mime, cap)
-                        results.add(engine.sendCopies(listOfNotNull(r.copy), listOfNotNull(r.error)))
+                        results.add(engine.sendCopies(listOfNotNull(r.copy), listOfNotNull(r.error), wait = false))
                     } catch (e: Throwable) {
                         results.add(failure(e))
                     }

@@ -64,6 +64,10 @@ enum class ClipCopyResult { OK, GONE, FAILED }
 object ClipSystem {
     private val main = Handler(Looper.getMainLooper())
 
+    /** Id do último conteúdo posto na área de transferência do sistema: o arquivo dele não é apagado (quem cola ainda lê). */
+    @Volatile
+    private var lastApplied: String? = null
+
     /** Monta o `ClipData` do conteúdo. Grava em disco (imagem e arquivo): chame fora da thread principal. */
     fun build(ctx: Context, id: String, p: Payload, sensitive: Boolean = false): ClipData = when (p) {
         is Payload.Text -> ClipData.newPlainText("RenanDrop", p.text)
@@ -73,6 +77,7 @@ object ClipSystem {
             ClipData.Item(share(ctx, id, p.name, p.bytes)),
         )
     }.also {
+        lastApplied = id
         // Fora do histórico do teclado e das prévias do sistema.
         if (sensitive) it.description.extras = PersistableBundle().apply { putBoolean(ClipIntake.SENSITIVE, true) }
     }
@@ -95,12 +100,13 @@ object ClipSystem {
 
     /** O item foi apagado: tira também o arquivo servido a quem cola. */
     fun forget(ctx: Context, id: String) {
+        if (id == lastApplied) return
         File(File(ctx.cacheDir, "clip"), dirName(id)).deleteRecursively()
     }
 
     /** Mantém no cache só os arquivos dos ids em `keep` (o que sobrou depois de "Limpar"). */
     fun prune(ctx: Context, keep: Set<String>) {
-        val kept = keep.map { dirName(it) }.toSet()
+        val kept = (keep + listOfNotNull(lastApplied)).map { dirName(it) }.toSet()
         File(ctx.cacheDir, "clip").listFiles()?.filter { it.name !in kept }?.forEach { it.deleteRecursively() }
     }
 

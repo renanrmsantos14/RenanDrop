@@ -209,6 +209,9 @@ class Node private constructor(
 
     /** Nomes confirmados com a área de transferência desligada, até o pareamento terminar. */
     private val pairClipOff: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Nomes cuja chave foi marcada de propósito na tela de pareamento: liga mesmo que o aparelho estivesse desligado. */
+    private val pairClipOn: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val offers = ConcurrentHashMap<String, ArrayBlockingQueue<Boolean>>()
     private val recvReg = ConcurrentHashMap<String, RecvTransfer>()
     private val pairBusy = AtomicBoolean(false)
@@ -328,10 +331,13 @@ class Node private constructor(
         val q = ArrayBlockingQueue<Boolean>(1)
         pairs[reqId] = q
         pairClipOff.remove(p.peerName)
+        pairClipOn.remove(p.peerName)
         emit(NodeEvent.PairPrompt(reqId, p.peerName, p.code, p.outgoing))
         val r = q.poll(120, TimeUnit.SECONDS) ?: false
         pairs.remove(reqId)
-        if (pairClip.remove(reqId) == false && r) pairClipOff.add(p.peerName)
+        val chose = pairClip.remove(reqId)
+        if (r && chose == false) pairClipOff.add(p.peerName)
+        if (r && chose == true) pairClipOn.add(p.peerName)
         return r
     }
 
@@ -386,7 +392,9 @@ class Node private constructor(
         // Par refeito de um aparelho que estava desligado: continua desligado.
         // Também fica desligado se a pessoa desligou na tela de pareamento (antes de abrir qualquer canal).
         val off = pairClipOff.remove(p.name)
-        val keepOff = off || (clip != null && peer(id) != null && !clip.deviceOn(id))
+        // Escolha explícita marcada liga de novo (o "desde" recomeça em peerPaired; nunca manda o passado).
+        val on = pairClipOn.remove(p.name)
+        val keepOff = off || (!on && clip != null && peer(id) != null && !clip.deviceOn(id))
         mutatePeers { l ->
             val old = l.firstOrNull { it.id == id }
             l.filter { it.id != id } + PairedPeer(id, p.name.trim().take(64).ifEmpty { "Aparelho" }, p.publicKey, System.currentTimeMillis(), old?.autoAccept)

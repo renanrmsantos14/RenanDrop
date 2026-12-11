@@ -823,18 +823,27 @@ class Engine(private val app: Context) {
      * Guarda e envia o que foi copiado neste aparelho (bloco, notificação, compartilhar). Espera até 4 s por uma
      * conexão se o serviço acabou de subir. Bloqueia: fora da thread principal.
      */
-    fun sendCopies(copies: List<LocalCopy>, errors: List<String>): ClipSendResult {
+    fun sendCopies(copies: List<LocalCopy>, errors: List<String>, wait: Boolean = true): ClipSendResult {
         val c = awaitClip(6_000)
             ?: return ClipSendResult(ClipOutcome.ERROR, "Área de transferência indisponível", clipView.status.error ?: "Ainda iniciando. Tente de novo.")
         val ids = copies.mapNotNull { c.localCopy(it) }
         fun connected() = c.devices().count { it.connected }
         fun enabled() = c.devices().count { it.on }
-        if (ids.isNotEmpty() && connected() == 0 && enabled() > 0) {
-            val end = System.currentTimeMillis() + 4_000
-            while (connected() == 0 && System.currentTimeMillis() < end) Thread.sleep(150)
-            if (connected() > 0) ids.forEach { c.touch(it) }
+        if (wait && ids.isNotEmpty() && connected() == 0 && enabled() > 0) {
+            if (awaitClipConnection(c)) ids.forEach { c.touch(it) }
         }
         return sendOutcome(ids.size, connected(), enabled(), c.settings().paused, errors.firstOrNull())
+    }
+
+    /** Espera até 4 s por uma conexão (uma vez, antes de um lote). Devolve se há aparelho conectado. */
+    fun awaitClipConnection(c: Clip? = null): Boolean {
+        val clip = c ?: awaitClip(6_000) ?: return false
+        fun connected() = clip.devices().count { it.connected }
+        if (connected() == 0 && clip.devices().any { it.on }) {
+            val end = System.currentTimeMillis() + 4_000
+            while (connected() == 0 && System.currentTimeMillis() < end) Thread.sleep(150)
+        }
+        return connected() > 0
     }
 
     // ───────────── Publicação ─────────────

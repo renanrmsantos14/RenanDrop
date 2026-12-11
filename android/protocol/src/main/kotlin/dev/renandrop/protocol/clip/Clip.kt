@@ -32,22 +32,37 @@ private const val FUTURE_MS = 5 * 60_000L
 internal fun capTs(ts: Long, now: Long = System.currentTimeMillis()): Long = minOf(ts, now + FUTURE_MS)
 
 /**
+ * Falta o item? [have] = hora da linha ou lápide daqui. Hora bruta da rede além de agora+5 min com linha ou lápide
+ * existente conta como "já tenho": senão baixaria a cada reconexão e ressuscitaria o apagado.
+ */
+internal fun wantsTs(ts: Long, have: Long?, now: Long = System.currentTimeMillis()): Boolean {
+    if (have == null) return true
+    if (ts > now + FUTURE_MS) return false
+    return capTs(ts, now) > have
+}
+
+/**
  * Ids que este aparelho já recusou (tipo desligado, acima do teto, sem espaço) ou que o espaço expulsou logo
  * depois de chegar: não são pedidos de novo a cada reconexão. Só em memória, no máximo [max]; zera quando os
  * ajustes que decidem isso mudam.
  */
 internal class Refused(private val max: Int = 2000) {
-    private val ids = LinkedHashSet<String>()
+    private val ids = LinkedHashMap<String, Long>()
 
+    /** Recusou [id] na versão de hora [ts]; só uma cópia mais nova (hora maior) volta a valer a pena. */
     @Synchronized
-    fun add(id: String) {
-        ids.remove(id)
-        ids.add(id)
-        while (ids.size > max) ids.remove(ids.first())
+    fun add(id: String, ts: Long) {
+        val old = ids.remove(id)
+        ids[id] = if (old == null) ts else maxOf(old, ts)
+        while (ids.size > max) ids.remove(ids.keys.first())
     }
 
     @Synchronized
     fun has(id: String): Boolean = id in ids
+
+    /** A oferta de hora [ts] já foi recusada (mesma versão ou mais velha)? */
+    @Synchronized
+    fun blocks(id: String, ts: Long): Boolean = ids[id]?.let { ts <= it } ?: false
 
     @Synchronized
     fun clear() = ids.clear()
@@ -584,10 +599,10 @@ class Clip private constructor(
     // ───────────── Recebimento ─────────────
 
     /** Precisa do item? (não tem, ou o outro copiou depois) */
-    internal fun needs(id: String, ts: Long): Boolean {
-        if (refused.has(id)) return false
-        val t = capTs(ts)
-        return store.hasRow(id)?.let { t > it } ?: true
+    internal fun needs(id: String, ts: Long, inv: Boolean = true): Boolean {
+        // Recusa só vale para o inventário, e só para a mesma hora ou mais velha; item ao vivo sempre passa.
+        if (inv && refused.blocks(id, capTs(ts))) return false
+        return wantsTs(ts, store.hasRow(id))
     }
 
     internal fun receive(peer: String, meta: ClipMeta, payload: Payload) {
@@ -611,9 +626,6 @@ class Clip private constructor(
         val ts = capTs(meta.ts)
         val r = try {
             store.upsert(meta.id, item, size.toLong(), ts, blob)
-        } catch (_: OutOfMemoryError) {
-            refused.add(meta.id)
-            return
         } catch (_: Exception) {
             return
         }
@@ -625,7 +637,7 @@ class Clip private constructor(
         } catch (_: Exception) {
             false
         }
-        if (gone) refused.add(meta.id)
+        if (gone) refused.add(meta.id, ts)
         if (meta.live) {
             markApplied(meta.id)
             emit(ClipEvent.Apply(meta.id, payload))
