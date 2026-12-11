@@ -1,5 +1,6 @@
 - verificar-transferencia | core/**, Cargo.toml, scripts/e2e-puxar-do-pc.py | protocolo, pastas liberadas (puxar do PC), cripto, pareamento, transferência paralela, retomada, rotas LAN/Tailscale
 - verificar-app-pc | app/**, scripts/** | app Tauri do PC: janela, bandeja, instância única, --send, fila, configurações, versão, RAM, gaveta da borda (X11)
 - verificar-app-android | android/**, scripts/** | app Android Kotlin: serviço, NSD, compartilhar, tile, notificações, MediaStore, versão, APK debug/release
+- verificar-area-de-transferencia | core/src/clip/**, app/src/clip/**, app/ui/**, core/tests/clip*.rs, scripts/e2e-clip-*, scripts/ui-mock/** | histórico e canal entre aparelhos, captura/aplicação no PC, OCR, lista rápida, importar o RenanClip antigo, lista única e chave por aparelho
 - verificar-release | core/src/updater.rs, app/src/updater.rs, .github/**, scripts/release.sh, docs/release.md | assinatura ed25519, atualizador do app do PC, workflow de release (só manual)
 - verificar-ambiente-cloud | scripts/cloud-setup.sh, .claude/hooks/**, .claude/settings.json, .gitattributes, CLAUDE.md | preparo das sessões cloud: setup em HOME limpo (rustup + cargo fetch), hook SessionStart, seção Ambiente cloud
