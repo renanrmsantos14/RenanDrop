@@ -105,7 +105,7 @@ sealed interface RemoteResult {
  * Cérebro do app: mantém o nó do protocolo, a descoberta, os aparelhos, a fila e o histórico, e publica
  * [Snapshot]s para a interface. O trabalho pesado roda numa thread própria; só a publicação vai à principal.
  */
-class Engine(private val app: Context) {
+class Engine(internal val app: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "rd-engine").apply { isDaemon = true } }
     private val probes = Executors.newFixedThreadPool(4) { Thread(it, "rd-probe").apply { isDaemon = true } }
@@ -821,29 +821,30 @@ class Engine(private val app: Context) {
 
     /**
      * Guarda e envia o que foi copiado neste aparelho (bloco, notificação, compartilhar). Espera até 4 s por uma
-     * conexão se o serviço acabou de subir. Bloqueia: fora da thread principal.
+     * conexão se o serviço acabou de subir. Com `to`, só para esses aparelhos. Bloqueia: fora da thread principal.
      */
-    fun sendCopies(copies: List<LocalCopy>, errors: List<String>, wait: Boolean = true): ClipSendResult {
+    fun sendCopies(copies: List<LocalCopy>, errors: List<String>, wait: Boolean = true, to: Set<String>? = null): ClipSendResult {
         val c = awaitClip(6_000)
             ?: return ClipSendResult(ClipOutcome.ERROR, "Área de transferência indisponível", clipView.status.error ?: "Ainda iniciando. Tente de novo.")
-        val ids = copies.mapNotNull { c.localCopy(it) }
-        fun connected() = c.devices().count { it.connected }
-        fun enabled() = c.devices().count { it.on }
-        if (wait && ids.isNotEmpty() && connected() == 0 && enabled() > 0) {
-            if (awaitClipConnection(c)) ids.forEach { c.touch(it) }
+        val ids = copies.mapNotNull { c.localCopy(it, to) }
+        if (wait && ids.isNotEmpty() && c.targets(to).none { it.connected }) {
+            if (awaitClipConnection(c, to)) ids.forEach { c.touch(it) }
         }
-        return sendOutcome(ids.size, connected(), enabled(), c.settings().paused, errors.firstOrNull())
+        val t = c.targets(to)
+        return sendOutcome(ids.size, t.count { it.connected }, t.count { it.on }, c.settings().paused, errors.firstOrNull(), chosen = to != null)
     }
 
-    /** Espera até 4 s por uma conexão (uma vez, antes de um lote). Devolve se há aparelho conectado. */
-    fun awaitClipConnection(c: Clip? = null): Boolean {
+    private fun Clip.targets(to: Set<String>?) = devices().filter { to == null || it.id in to }
+
+    /** Espera até 4 s por uma conexão (uma vez, antes de um lote), com qualquer aparelho ou só os de `to`. Devolve se há. */
+    fun awaitClipConnection(c: Clip? = null, to: Set<String>? = null): Boolean {
         val clip = c ?: awaitClip(6_000) ?: return false
-        fun connected() = clip.devices().count { it.connected }
-        if (connected() == 0 && clip.devices().any { it.on }) {
+        fun connected() = clip.targets(to).any { it.connected }
+        if (!connected() && clip.targets(to).any { it.on }) {
             val end = System.currentTimeMillis() + 4_000
-            while (connected() == 0 && System.currentTimeMillis() < end) Thread.sleep(150)
+            while (!connected() && System.currentTimeMillis() < end) Thread.sleep(150)
         }
-        return connected() > 0
+        return connected()
     }
 
     // ───────────── Publicação ─────────────

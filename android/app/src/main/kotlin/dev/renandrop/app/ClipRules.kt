@@ -1,5 +1,6 @@
 package dev.renandrop.app
 
+import dev.renandrop.protocol.clip.DeviceView
 import dev.renandrop.protocol.clip.MAX_TEXT
 
 /** Regras puras da área de transferência no Android (sem Context), para teste na JVM. */
@@ -48,16 +49,37 @@ internal fun worthConverting(width: Int, height: Int, capBytes: Int): Boolean =
 
 enum class ClipOutcome { SENT, SAVED, ERROR }
 
-data class ClipSendResult(val outcome: ClipOutcome, val title: String, val sub: String)
+/** `partial`: foi, mas não tudo ou não para todos; o aviso precisa de tempo para ser lido. */
+data class ClipSendResult(val outcome: ClipOutcome, val title: String, val sub: String, val partial: Boolean = false)
 
-/** Texto de retorno de um envio manual (bloco, notificação, compartilhar). */
-fun sendOutcome(sent: Int, connected: Int, enabled: Int, paused: Boolean, error: String?): ClipSendResult = when {
-    sent > 0 && connected > 0 ->
-        ClipSendResult(ClipOutcome.SENT, "Enviado", "Para $connected aparelho${if (connected > 1) "s" else ""}")
+/** Texto de retorno de um envio manual (bloco, notificação, compartilhar). `chosen`: as contas são só dos aparelhos escolhidos. */
+fun sendOutcome(sent: Int, connected: Int, enabled: Int, paused: Boolean, error: String?, chosen: Boolean = false): ClipSendResult = when {
+    sent > 0 && connected > 0 -> {
+        val waiting = if (chosen) enabled - connected else 0
+        val rest = if (waiting > 0) ". $waiting fora da rede recebe${if (waiting > 1) "m" else ""} na lista ao voltar" else ""
+        ClipSendResult(ClipOutcome.SENT, "Enviado", "Para $connected aparelho${if (connected > 1) "s" else ""}$rest", partial = waiting > 0)
+    }
     sent > 0 && enabled == 0 ->
         ClipSendResult(ClipOutcome.SAVED, "Salvo no histórico", "Nenhum aparelho com a área de transferência ligada")
+    sent > 0 && chosen -> ClipSendResult(ClipOutcome.SAVED, "Salvo no histórico", "Entra na lista do aparelho quando ele voltar à rede")
     sent > 0 -> ClipSendResult(ClipOutcome.SAVED, "Salvo no histórico", "Vai quando houver aparelho conectado")
     paused -> ClipSendResult(ClipOutcome.ERROR, "Em pausa", "A área de transferência está pausada")
     error != null -> ClipSendResult(ClipOutcome.ERROR, "Não enviado", error)
     else -> ClipSendResult(ClipOutcome.ERROR, "Nada para enviar", "Conteúdo ignorado ou acima do limite")
+}
+
+/** Dá para copiar para os aparelhos marcados na folha do Compartilhar? E a linha que explica os dois botões. */
+data class CopyChoice(val enabled: Boolean, val hint: String)
+
+fun copyChoice(selected: Set<String>, devices: List<DeviceView>, paused: Boolean): CopyChoice {
+    val chosen = devices.filter { it.id in selected }
+    val off = chosen.filter { !it.on }
+    val names = off.joinToString(", ") { it.name }
+    return when {
+        selected.isEmpty() -> CopyChoice(false, "Escolha pelo menos um aparelho.")
+        paused -> CopyChoice(false, "Copiar está em pausa no RenanDrop. Enviar funciona normalmente.")
+        off.isNotEmpty() && off.size == chosen.size -> CopyChoice(false, "Só dá para enviar: área de transferência desligada em $names.")
+        off.isNotEmpty() -> CopyChoice(true, "Copiar não vai para $names: área de transferência desligada.")
+        else -> CopyChoice(true, "Copiar põe na área de transferência. Enviar salva como arquivo.")
+    }
 }

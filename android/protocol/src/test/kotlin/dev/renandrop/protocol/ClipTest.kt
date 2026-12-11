@@ -541,6 +541,42 @@ class ClipTest {
         assertEquals(listOf(2L, 4L, 8L, 256L, 300L, 300L), listOf(1, 2, 3, 8, 9, 100).map { backoff(it) })
     }
 
+    /** "Copiar" do Compartilhar: só o escolhido recebe, nem depois de o outro religar. */
+    @Test
+    fun copiaSoParaOsEscolhidos() = withTmp("clip-escolhidos") { tmp ->
+        val a = ClipNode("A", tmp)
+        val b = ClipNode("B", tmp)
+        val c = ClipNode("C", tmp)
+        use(a, b, c) {
+            pair(a, b)
+            pair(a, c)
+            linked(a, b)
+            linked(a, c)
+            assertNotNull(a.clip.localCopy(LocalCopy.text("só para B"), setOf(b.id)))
+            assertText("só para B", b.applied())
+            settle()
+            c.nothingApplied()
+            assertFalse(c.has("só para B"))
+
+            c.stop()
+            c.restart()
+            meet(a, c)
+            linked(a, c)
+            settle()
+            a.clip.touch(a.clip.history().first { it.text == "só para B" }.id)
+            settle()
+            assertFalse(c.has("só para B"))
+
+            // Copiar de novo sem escolher vai a todos, inclusive repassando o que acabou de chegar.
+            a.copy("só para B")
+            c.gets("só para B")
+            b.copy("de B")
+            assertText("de B", a.applied())
+            assertNotNull(a.clip.localCopy(LocalCopy.text("de B"), setOf(c.id)))
+            c.gets("de B")
+        }
+    }
+
     @Test
     fun historicoEmMemoria() {
         val s = MemoryClipStore()
@@ -551,23 +587,43 @@ class ClipTest {
         assertEquals(Upsert.UNCHANGED, s.upsert(b, t("outro", "x"), 5, 200, null))
         assertEquals(Upsert.BUMPED, s.upsert(b, t("outro", "y"), 5, 300, null))
         // Recebido nunca sai; copiado aqui só sai a partir do "desde".
-        assertNull(s.outgoing(b, 0))
-        assertNull(s.outgoing(a, 101))
-        assertEquals("Ação", s.outgoing(a, 100)?.text)
-        assertEquals(listOf(a to 100L), s.inventory(0, 10))
+        assertNull(s.outgoing(b, 0, "p"))
+        assertNull(s.outgoing(a, 101, "p"))
+        assertEquals("Ação", s.outgoing(a, 100, "p")?.text)
+        assertEquals(listOf(a to 100L), s.inventory(0, 10, "p"))
         assertEquals(listOf(a), s.history("acao", null, 10).map { it.id })
         assertEquals(listOf(b, a), s.history("", null, 10).map { it.id })
         // Lápide: volta só com cópia mais nova, e sem contar como copiado aqui.
         s.delete(a, 400)
         assertNull(s.get(a))
-        assertNull(s.outgoing(a, 0))
+        assertNull(s.outgoing(a, 0, "p"))
         assertEquals(400L, s.hasRow(a))
         assertEquals(Upsert.UNCHANGED, s.upsert(a, t("Ação", "x"), 4, 400, null))
         assertEquals(Upsert.INSERTED, s.upsert(a, t("Ação", "x"), 4, 401, null))
-        assertEquals(emptyList(), s.inventory(0, 10))
+        assertEquals(emptyList(), s.inventory(0, 10, "p"))
         // Retenção poupa o fixado.
         s.setPinned(b, true)
         assertEquals(1, s.purge(now = 86_400_000L * 30, days = 7, maxBytes = 0))
         assertNotNull(s.get(b))
+    }
+
+    /** Só para alguns: os outros nem ficam sabendo; a última escolha vale e, sem escolha, libera a todos. */
+    @Test
+    fun destinosEmMemoria() {
+        val s = MemoryClipStore()
+        val c = "c".repeat(32)
+        s.copyHere(c, NewItem("text", "", "text/plain", "só q", "eu"), 4, now = 500, marca = 500, blob = null, to = setOf("q"))
+        assertNull(s.outgoing(c, 0, "p"))
+        assertEquals(emptyList(), s.inventory(0, 10, "p"))
+        assertEquals(listOf(c to 500L), s.inventory(0, 10, "q"))
+        // Usar de novo na lista não abre para os outros.
+        s.touch(c, "eu", 501, 501)
+        assertNull(s.outgoing(c, 0, "p"))
+        fun again(to: Set<String>?) = s.copyHere(c, NewItem("text", "", "text/plain", "só q", "eu"), 4, 502, 502, null, to)
+        again(setOf("p"))
+        assertNull(s.outgoing(c, 0, "q"))
+        assertNotNull(s.outgoing(c, 0, "p"))
+        again(null)
+        assertNotNull(s.outgoing(c, 0, "q"))
     }
 }

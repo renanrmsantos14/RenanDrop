@@ -16,7 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Destino do "Compartilhar": uma folha na parte de baixo para escolher os aparelhos e enviar. */
+/** Destino do "Compartilhar": uma folha na parte de baixo para escolher os aparelhos e Copiar (área de transferência) ou Enviar (arquivo). */
 class ShareActivity : Activity() {
     private lateinit var engine: Engine
     private lateinit var ui: Ui
@@ -38,6 +38,8 @@ class ShareActivity : Activity() {
     }
     /** Envios feitos por esta folha; com eles, a folha vira o acompanhamento até "Entregue". */
     private var tracking: List<String>? = null
+    /** A folha já mostra o resultado (de enviar ou de copiar), não mais a escolha. */
+    private var showing = false
     private var closing = false
     private var seen = false
     private var lost = false
@@ -72,13 +74,13 @@ class ShareActivity : Activity() {
         panel = SendPanel(ui, engine, onSent = { ids -> showDelivery(ids) }, onPairFirst = {
             startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, 0))
             finish()
-        })
+        }, onCopy = ::copyTo)
         sheet = ui.vbox().apply {
             background = ui.sheetShape()
             isClickable = true
             setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(16))
         }
-        sheet.addView(ui.text("Enviar para…", 18f, bold = true))
+        sheet.addView(ui.text("Compartilhar com…", 18f, bold = true))
         sheet.addView(panel.view, ui.lp(top = 8))
         val scroll = ScrollView(this).apply { overScrollMode = ScrollView.OVER_SCROLL_NEVER; addView(sheet) }
         val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
@@ -102,6 +104,7 @@ class ShareActivity : Activity() {
     /** Troca a escolha de aparelhos pelo andamento do envio: conectando, enviando, tentando de novo (com o motivo), entregue. */
     private fun showDelivery(ids: List<String>) {
         tracking = ids
+        showing = true
         sheet.removeAllViews()
         statusTitle = ui.text("", 18f, bold = true).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         statusDetail = ui.muted("", 13f)
@@ -135,10 +138,43 @@ class ShareActivity : Activity() {
         ui.visible(statusHint, d.phase == Delivery.Phase.ACTIVE)
         sheet.contentDescription = listOf(d.title, d.detail).filter { it.isNotEmpty() }.joinToString(". ")
         // Entregue: mostra a confirmação por um instante e fecha sozinha.
-        if (delivered && !closing) {
-            closing = true
-            sheet.postDelayed({ if (!isFinishing) finish() }, 1800)
-        }
+        if (delivered) closeSoon()
+    }
+
+    private fun closeSoon() {
+        if (closing) return
+        closing = true
+        sheet.postDelayed({ if (!isFinishing && !isDestroyed) finish() }, 1800)
+    }
+
+    /** Copia só nos aparelhos escolhidos. Falha volta para a escolha, onde ainda dá para usar Enviar. */
+    private fun copyTo(s: Staged, to: Set<String>, failed: (String) -> Unit) {
+        val ctx = applicationContext
+        val mime = intent.type
+        Thread({
+            val r = engine.copyShared(s, mime, to)
+            runOnUiThread {
+                when {
+                    // Folha fechada ou já com outra seleção: o resultado sai num aviso curto.
+                    isFinishing || isDestroyed || !panel.holds(s) -> ctx.say(r)
+                    r.outcome != ClipOutcome.ERROR -> showCopied(r)
+                    else -> failed("${r.title}. ${r.sub.removeSuffix(".")}. Use Enviar para mandar como arquivo.")
+                }
+            }
+        }, "clip-share").start()
+    }
+
+    private fun showCopied(r: ClipSendResult) {
+        showing = true
+        sheet.removeAllViews()
+        val sent = r.outcome == ClipOutcome.SENT
+        sheet.addView(
+            ui.text(if (sent) "✓ Copiado" else r.title, 18f, if (sent) ui.p.ok else ui.p.text, bold = true)
+                .apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE },
+        )
+        sheet.addView(ui.muted(r.sub, 13f), ui.lp(top = 4))
+        sheet.addView(ui.button("Fechar") { finish() }, ui.lp(top = 16))
+        if (sent && !r.partial) closeSoon()
     }
 
     /** Segundo compartilhamento com a folha ainda aberta: troca a seleção em vez de enviar a anterior. */
@@ -147,8 +183,8 @@ class ShareActivity : Activity() {
         setIntent(intent)
         val s = stagedFrom(intent)
         if (s == null || s.isEmpty || !ready) return
-        // Folha já mostrando um envio: recomeça com a nova seleção (o envio anterior continua sozinho).
-        if (tracking != null) return recreate()
+        // Folha já mostrando um resultado: recomeça com a nova seleção (o envio anterior continua sozinho).
+        if (showing) return recreate()
         NodeService.keepGrants(this, s.uris)
         panel.bind(s, null)
     }
@@ -184,10 +220,11 @@ class ShareActivity : Activity() {
             }
             else -> return null
         }
-        i.clipData?.let { c -> for (k in 0 until c.itemCount) c.getItemAt(k).uri?.let { uris.add(it) } }
+        // Link com prévia: alguns apps põem a miniatura em clipData, sem EXTRA_STREAM; o que vale é o texto.
+        if (uris.isNotEmpty() || !i.hasExtra(Intent.EXTRA_TEXT)) i.clipData?.let { c -> for (k in 0 until c.itemCount) c.getItemAt(k).uri?.let { uris.add(it) } }
         // file:// daria ao app de origem acesso aos arquivos privados do RenanDrop; só content:// passa.
         uris.removeAll { it.scheme != "content" }
-        val text = if (uris.isEmpty()) i.getStringExtra(Intent.EXTRA_TEXT) else null
+        val text = if (uris.isEmpty()) i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
         return Staged(uris.toList(), emptyList(), text)
     }
 }

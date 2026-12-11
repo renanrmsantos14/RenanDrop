@@ -1,5 +1,6 @@
 package dev.renandrop.app
 
+import dev.renandrop.protocol.clip.DeviceView
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -80,5 +81,32 @@ class ClipRulesTest {
         assertEquals(ClipOutcome.ERROR, erro.outcome)
         assertEquals("Grande demais", erro.sub)
         assertEquals("Nada para enviar", sendOutcome(0, 1, 1, false, null).title)
+    }
+
+    @Test
+    fun retornoParaOsEscolhidos() {
+        val todos = sendOutcome(1, 2, 2, false, null, chosen = true)
+        assertEquals("Para 2 aparelhos", todos.sub)
+        assertFalse(todos.partial)
+        val parte = sendOutcome(1, 1, 2, false, null, chosen = true)
+        assertEquals("Para 1 aparelho. 1 fora da rede recebe na lista ao voltar", parte.sub)
+        assertTrue(parte.partial)
+        assertEquals("Entra na lista do aparelho quando ele voltar à rede", sendOutcome(1, 0, 1, false, null, chosen = true).sub)
+    }
+
+    @Test
+    fun podeCopiarParaOsEscolhidos() {
+        val ds = listOf(DeviceView("a", "PC", true, true), DeviceView("b", "Tablet", false, false))
+        assertFalse(copyChoice(emptySet(), ds, false).enabled)
+        assertTrue(copyChoice(setOf("a"), ds, false).enabled)
+        assertFalse(copyChoice(setOf("a"), ds, true).enabled)
+        val so = copyChoice(setOf("b"), ds, false)
+        assertFalse(so.enabled)
+        assertTrue(so.hint.contains("Tablet"))
+        val mix = copyChoice(setOf("a", "b"), ds, false)
+        assertTrue(mix.enabled)
+        assertTrue(mix.hint.contains("Tablet"))
+        // Motor ainda abrindo: não sabe dos aparelhos, deixa tentar (o envio espera o motor).
+        assertTrue(copyChoice(setOf("a"), emptyList(), false).enabled)
     }
 }

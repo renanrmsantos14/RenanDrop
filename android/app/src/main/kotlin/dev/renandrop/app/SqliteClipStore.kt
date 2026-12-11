@@ -27,25 +27,34 @@ private const val DAY = 86_400_000L
 class SqliteClipStore(ctx: Context, private val dir: File) : ClipStore {
     private val blobDir = File(dir, "blobs").also { it.mkdirs() }
 
-    private class Helper(ctx: Context, path: String) : SQLiteOpenHelper(ctx, path, null, 1) {
+    private class Helper(ctx: Context, path: String) : SQLiteOpenHelper(ctx, path, null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 "CREATE TABLE items(id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, " +
                     "size INTEGER NOT NULL, text TEXT, search TEXT NOT NULL, ts INTEGER NOT NULL, " +
                     "pinned INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER, copiado_aqui INTEGER, " +
-                    "blob_size INTEGER NOT NULL DEFAULT 0, origin TEXT NOT NULL)",
+                    "blob_size INTEGER NOT NULL DEFAULT 0, origin TEXT NOT NULL, destinos TEXT)",
             )
             db.execSQL("CREATE INDEX items_ts ON items(ts DESC)")
             db.execSQL("CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)")
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) db.execSQL("ALTER TABLE items ADD COLUMN destinos TEXT")
+        }
     }
 
     private val db: SQLiteDatabase = run {
         dir.mkdirs()
         Helper(ctx, File(dir, "historico.db").path).writableDatabase
     }
+
+    /** Coluna `destinos`: `null` = todos; senão `,id,id,`, e cada id se procura por [destKey] (o id inteiro, entre vírgulas). */
+    private fun dests(to: Set<String>?): String? = to?.joinToString(",", ",", ",")
+
+    private fun destKey(peer: String) = ",$peer,"
+
+    private val goesTo = "(destinos IS NULL OR instr(destinos, ?) > 0)"
 
     private class Cur(val ts: Long, val deletedAt: Long?)
 
@@ -68,7 +77,7 @@ class SqliteClipStore(ctx: Context, private val dir: File) : ClipStore {
         db.execSQL("INSERT OR REPLACE INTO settings(k, v) VALUES(?, ?)", arrayOf<Any?>(k, v))
     }
 
-    private fun put(id: String, n: NewItem, size: Long, ts: Long, blob: ByteArray?, copiado: Long?) {
+    private fun put(id: String, n: NewItem, size: Long, ts: Long, blob: ByteArray?, copiado: Long?, to: Set<String>? = null) {
         if (blob != null) writeBlob(id, blob)
         val v = ContentValues().apply {
             put("id", id)
@@ -84,6 +93,7 @@ class SqliteClipStore(ctx: Context, private val dir: File) : ClipStore {
             if (copiado == null) putNull("copiado_aqui") else put("copiado_aqui", copiado)
             put("blob_size", blob?.size ?: 0)
             put("origin", n.origin)
+            put("destinos", dests(to))
         }
         db.insertWithOnConflict("items", null, v, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -113,12 +123,21 @@ class SqliteClipStore(ctx: Context, private val dir: File) : ClipStore {
     }
 
     @Synchronized
-    override fun copyHere(id: String, n: NewItem, size: Long, now: Long, marca: Long, blob: ByteArray?) {
-        if (touch(id, n.origin, now, marca)) return
+    override fun copyHere(id: String, n: NewItem, size: Long, now: Long, marca: Long, blob: ByteArray?, to: Set<String>?) {
+        // Marca e destino juntos: com a marca nova e o destino antigo, o item iria a quem não foi escolhido.
+        db.beginTransaction()
+        try {
+            val known = touch(id, n.origin, now, marca)
+            if (known) db.execSQL("UPDATE items SET destinos=? WHERE id=?", arrayOf<Any?>(dests(to), id))
+            db.setTransactionSuccessful()
+            if (known) return
+        } finally {
+            db.endTransaction()
+        }
         val del = cursor(id)?.deletedAt
         // Sem estourar o Long se a lápide veio com hora absurda.
         val after = if (del == null) 0L else if (del == Long.MAX_VALUE) del else del + 1
-        put(id, n, size, maxOf(now, after), blob, marca)
+        put(id, n, size, maxOf(now, after), blob, marca, to)
     }
 
     @Synchronized
@@ -134,10 +153,10 @@ class SqliteClipStore(ctx: Context, private val dir: File) : ClipStore {
     }
 
     @Synchronized
-    override fun outgoing(id: String, desde: Long): Outgoing? {
+    override fun outgoing(id: String, desde: Long, peer: String): Outgoing? {
         val row = db.rawQuery(
-            "SELECT kind, name, mime, copiado_aqui, text, blob_size FROM items WHERE id=? AND deleted_at IS NULL AND copiado_aqui >= ?",
-            arrayOf(id, desde.toString()),
+            "SELECT kind, name, mime, copiado_aqui, text, blob_size FROM items WHERE id=? AND deleted_at IS NULL AND copiado_aqui >= ? AND $goesTo",
+            arrayOf(id, desde.toString(), destKey(peer)),
         ).use { c ->
             if (!c.moveToFirst()) null
             else arrayOf<Any?>(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), if (c.isNull(4)) null else c.getString(4), c.getLong(5))
@@ -147,9 +166,9 @@ class SqliteClipStore(ctx: Context, private val dir: File) : ClipStore {
     }
 
     @Synchronized
-    override fun inventory(desde: Long, limit: Int): List<Pair<String, Long>> = db.rawQuery(
-        "SELECT id, copiado_aqui FROM items WHERE deleted_at IS NULL AND copiado_aqui >= ? ORDER BY copiado_aqui DESC LIMIT ${limit.coerceAtLeast(0)}",
-        arrayOf(desde.toString()),
+    override fun inventory(desde: Long, limit: Int, peer: String): List<Pair<String, Long>> = db.rawQuery(
+        "SELECT id, copiado_aqui FROM items WHERE deleted_at IS NULL AND copiado_aqui >= ? AND $goesTo ORDER BY copiado_aqui DESC LIMIT ${limit.coerceAtLeast(0)}",
+        arrayOf(desde.toString(), destKey(peer)),
     ).use { c ->
         val l = ArrayList<Pair<String, Long>>()
         while (c.moveToNext()) l.add(c.getString(0) to c.getLong(1))
@@ -213,7 +232,7 @@ class SqliteClipStore(ctx: Context, private val dir: File) : ClipStore {
         db.execSQL("UPDATE items SET pinned=? WHERE id=? AND deleted_at IS NULL", arrayOf<Any?>(if (pinned) 1 else 0, id))
     }
 
-    private val tombstone = "deleted_at=MAX(CAST(? AS INTEGER), ts), text=NULL, search='', name='', mime='', pinned=0, copiado_aqui=NULL, blob_size=0"
+    private val tombstone = "deleted_at=MAX(CAST(? AS INTEGER), ts), text=NULL, search='', name='', mime='', pinned=0, copiado_aqui=NULL, destinos=NULL, blob_size=0"
 
     @Synchronized
     override fun delete(id: String, now: Long) {

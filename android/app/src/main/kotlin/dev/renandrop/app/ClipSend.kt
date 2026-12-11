@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,9 +17,9 @@ import dev.renandrop.protocol.clip.LocalCopy
 
 private val ui = Handler(Looper.getMainLooper())
 
-private fun Context.say(r: ClipSendResult) {
+internal fun Context.say(r: ClipSendResult) {
     val app = applicationContext
-    ui.post { Toast.makeText(app, "${r.title}. ${r.sub}", Toast.LENGTH_SHORT).show() }
+    ui.post { Toast.makeText(app, "${r.title}. ${r.sub}", if (r.partial) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show() }
 }
 
 private fun failure(e: Throwable) =
@@ -36,8 +35,8 @@ internal fun mergeSendResults(rs: List<ClipSendResult>): ClipSendResult {
     val bad = rs.size - ok.size
     return when (bad) {
         0 -> head
-        1 -> head.copy(sub = "${head.sub}. 1 item não foi enviado")
-        else -> head.copy(sub = "${head.sub}. $bad itens não foram enviados")
+        1 -> head.copy(sub = "${head.sub}. 1 item não foi enviado", partial = true)
+        else -> head.copy(sub = "${head.sub}. $bad itens não foram enviados", partial = true)
     }
 }
 
@@ -85,55 +84,34 @@ class SendClipboardActivity : Activity() {
     }
 }
 
-/** Alvo "Copiar nos aparelhos" do Compartilhar: texto, imagens e arquivos pequenos vão para a área de transferência dos outros aparelhos. */
-class ShareClipActivity : Activity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        NodeService.start(this)
-        val ctx = applicationContext
-        val i = intent
-        val uris = LinkedHashSet<Uri>()
-        @Suppress("DEPRECATION")
-        when (i?.action) {
-            Intent.ACTION_SEND -> {
-                val u: Uri? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else i.getParcelableExtra(Intent.EXTRA_STREAM)
-                u?.let { uris.add(it) }
-            }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val l: List<Uri>? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-                l?.let { uris.addAll(it) }
-            }
-        }
-        val text = i?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        val mime = i?.type
-        Thread({
-            try {
-                val engine = ctx.engine
-                val cap = engine.awaitClip(6_000)?.settings()?.maxBlob ?: engine.clipMaxBytes()
-                val results = ArrayList<ClipSendResult>()
-                if (!text.isNullOrBlank() && uris.isEmpty()) results.add(engine.sendCopies(listOf(LocalCopy.text(text)), emptyList()))
-                // Espera a conexão uma só vez; os itens seguem sem nova espera.
-                if (uris.isNotEmpty()) engine.awaitClipConnection()
-                // Um item por vez: lê, envia e solta antes do próximo, para vários arquivos grandes não ficarem juntos na memória.
-                for (u in uris) {
-                    try {
-                        val r = ClipIntake.fromUri(ctx, u, mime, cap)
-                        results.add(engine.sendCopies(listOfNotNull(r.copy), listOfNotNull(r.error), wait = false))
-                    } catch (e: Throwable) {
-                        results.add(failure(e))
-                    }
+/**
+ * "Copiar" da folha do Compartilhar: texto, imagens e arquivos pequenos vão para a área de transferência só dos
+ * aparelhos em `to`. Bloqueia: fora da thread principal.
+ */
+internal fun Engine.copyShared(s: Staged, mime: String?, to: Set<String>): ClipSendResult = try {
+    val cap = awaitClip(6_000)?.settings()?.maxBlob ?: clipMaxBytes()
+    if (s.uris.isEmpty()) {
+        sendCopies(listOfNotNull(s.text?.let { LocalCopy.text(it) }), emptyList(), to = to)
+    } else {
+        // Espera a conexão uma só vez; os itens seguem sem nova espera.
+        awaitClipConnection(to = to)
+        // Um item por vez: lê, envia e solta antes do próximo, para vários arquivos grandes não ficarem juntos na memória.
+        mergeSendResults(
+            s.uris.map { u ->
+                try {
+                    val r = ClipIntake.fromUri(app, u, mime, cap)
+                    sendCopies(listOfNotNull(r.copy), listOfNotNull(r.error), wait = false, to = to)
+                } catch (e: Throwable) {
+                    failure(e)
                 }
-                ctx.say(if (results.isEmpty()) engine.sendCopies(emptyList(), listOf("Nada para enviar.")) else mergeSendResults(results))
-            } catch (e: Throwable) {
-                ctx.sayFailure(e)
-            }
-            // A atividade segue aberta até aqui: a permissão de leitura dos URIs compartilhados vale enquanto ela existe.
-            ui.post { if (!isFinishing) finish() }
-        }, "clip-share").start()
+            },
+        )
     }
+} catch (e: Throwable) {
+    failure(e)
 }
 
-/** Bloco "Copiar nos aparelhos" das Configurações rápidas: envia o que está copiado. */
+/** Bloco "Enviar copiado" das Configurações rápidas: envia o que está copiado. */
 class ClipTile : TileService() {
     override fun onStartListening() {
         super.onStartListening()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints da tela principal, da lista única (copiados e arquivos, com itens de mentira), de Ajustes, no tema claro e no escuro.
+# Prints da tela principal, da lista única (copiados e arquivos, com itens de mentira), de Ajustes e da folha do Compartilhar, no tema claro e no escuro.
 # Roda no CI, dentro do emulador, depois do android-smoke.sh. Saída em smoke/*.png.
 set -euo pipefail
 mkdir -p smoke
@@ -134,6 +134,34 @@ adb shell cmd uimode night no
 settings_clip ""
 adb shell cmd uimode night yes
 settings_clip "-escuro"
+adb shell cmd uimode night no
+
+# Folha do Compartilhar: três aparelhos de mentira (semente `peers`: a 1ª abertura grava, a 2ª liga a área de
+# transferência de dois), o aviso de quem não copia e o resultado do Copiar com o aparelho fora da rede.
+share_text() {
+  adb shell am start -W -a android.intent.action.SEND -t text/plain \
+    --es android.intent.extra.TEXT "'Reunião quinta, 14h30, sala 2'" -n "$pkg/.ShareActivity"
+}
+peer() { bash scripts/android-tap.sh "$1, Fora da rede: o envio espera ele voltar"; }
+for _ in 1 2; do
+  adb shell am start -W -S -n "$pkg/.MainActivity" --es seed_clip peers
+  sleep 12
+done
+share_text
+shot compartilhar 4
+peer "Tablet Android"
+shot compartilhar-sem-copia 2
+peer "Notebook da Maria"
+shot compartilhar-escolhidos 2
+bash scripts/android-tap.sh Copiar
+shot compartilhar-copiado 8
+adb shell input keyevent KEYCODE_BACK
+adb shell cmd uimode night yes
+share_text
+sleep 3
+peer "Notebook da Maria"
+shot compartilhar-escuro 2
+adb shell input keyevent KEYCODE_BACK
 adb shell cmd uimode night no
 
 # Pareamento: o pedido de mentira só existe no build de depuração (seed_pair).
