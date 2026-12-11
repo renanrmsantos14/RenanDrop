@@ -29,7 +29,7 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
-| 1 | Núcleo Rust: `core/src/clip/{store,proto,engine}.rs`, canal em `engine.rs`, espera progressiva, `docs/protocolo.md` (Opus) | - | 1, 3, 4, 7, 10 | testes com dois motores: entrega, não pareado, desligado com fila, religar não manda o passado, lista ilegível = ninguém, pausa, desfazer par, eco, versão antiga; CI | 3 | |
+| 1 | Núcleo Rust: `core/src/clip/{store,proto,engine}.rs`, canal em `engine.rs`, espera progressiva, `docs/protocolo.md` (Opus) | - | 1, 3, 4, 7, 10 | testes com dois motores: entrega, não pareado, desligado com fila, religar não manda o passado (duas direções), três motores sem repasse ao desligado, par refeito na v0.0.19, lista ilegível = ninguém, pausa, desfazer par, eco, versão antiga; CI | 3 | |
 | 2 | Protocolo Android: canal em `Node.kt`, `Clip.kt` (Opus) | 1 | 1, 3, 4 | teste de interoperabilidade Kotlin com `renandrop-cli`; CI | 3 | |
 | 3 | PC: captura, aplicar, OCR, atalho, lista rápida, pausa (`app/src/clip/*`) (Sonnet) | 1 | 1, 6, 7 | CI: Linux com Xvfb e Windows com dois perfis, copiar em A e ler em B, imagem sem eco, queda ao iniciar não vira ciclo | 3 | |
 | 4 | PC: lista única, filtros, busca, chave por aparelho, ajustes; `DESIGN.md` (Sonnet) (tela: ui-ux-pro-max, emil-design-eng) | 3 | 3, 5, 7 | prints no CI, `ux-audit` Fluxo | 3 | |
@@ -52,6 +52,7 @@
 
 ## Revisão adversarial
 - Ciclo 1 (spec): 9 achados, todos válidos e corrigidos (vazamento ao religar, permissão que falhava aberta, ciclo de queda, volta da publicação, histórico importado se espalhando, reimportação, cópia perdida, espera com o antigo, eco de imagem).
+- Ciclo 2 (spec): 5 achados válidos e corrigidos (repasse por terceiro, ajustes importados, limpeza do importado, religar só de um lado, permissão velha após voltar de versão).
 
 ## Retro
 -
