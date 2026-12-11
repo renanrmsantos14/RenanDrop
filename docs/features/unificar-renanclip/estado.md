@@ -1,10 +1,10 @@
 # Unificar RenanClip no RenanDrop
 
 - Nível: 3 (migra o histórico real do RenanClip e muda quem recebe a área de transferência)
-- Etapa: 2 de 7 Protótipo
-- Próximo passo: mostrar variações da janela unificada · sozinho
+- Etapa: 3 de 7 Spec e plano
+- Próximo passo: spec, plano e revisão adversarial · sozinho
 - Branch e PR: feat/unificar-renanclip · ainda não
-- Protótipo: a definir
+- Protótipo: C, lista única com filtro (Tudo, Copiados, Arquivos)
 - Go: pendente
 - PROD: ainda não
 - Atualizado: 11/12/2026 10:12
