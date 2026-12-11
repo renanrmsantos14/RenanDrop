@@ -92,6 +92,7 @@ class ClipRulesTest {
         assertEquals("Para 1 aparelho. 1 fora da rede recebe na lista ao voltar", parte.sub)
         assertTrue(parte.partial)
         assertEquals("Entra na lista do aparelho quando ele voltar à rede", sendOutcome(1, 0, 1, false, null, chosen = true).sub)
+        assertEquals("Entra na lista dos aparelhos quando eles voltarem à rede", sendOutcome(1, 0, 2, false, null, chosen = true).sub)
     }
 
     @Test

@@ -61,7 +61,10 @@ fun sendOutcome(sent: Int, connected: Int, enabled: Int, paused: Boolean, error:
     }
     sent > 0 && enabled == 0 ->
         ClipSendResult(ClipOutcome.SAVED, "Salvo no histórico", "Nenhum aparelho com a área de transferência ligada")
-    sent > 0 && chosen -> ClipSendResult(ClipOutcome.SAVED, "Salvo no histórico", "Entra na lista do aparelho quando ele voltar à rede")
+    sent > 0 && chosen -> ClipSendResult(
+        ClipOutcome.SAVED, "Salvo no histórico",
+        if (enabled > 1) "Entra na lista dos aparelhos quando eles voltarem à rede" else "Entra na lista do aparelho quando ele voltar à rede",
+    )
     sent > 0 -> ClipSendResult(ClipOutcome.SAVED, "Salvo no histórico", "Vai quando houver aparelho conectado")
     paused -> ClipSendResult(ClipOutcome.ERROR, "Em pausa", "A área de transferência está pausada")
     error != null -> ClipSendResult(ClipOutcome.ERROR, "Não enviado", error)

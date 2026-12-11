@@ -183,8 +183,8 @@ class ShareActivity : Activity() {
         setIntent(intent)
         val s = stagedFrom(intent)
         if (s == null || s.isEmpty || !ready) return
-        // Folha já mostrando um resultado: recomeça com a nova seleção (o envio anterior continua sozinho).
-        if (showing) return recreate()
+        // Folha enviando ou já mostrando um resultado: recomeça com a nova seleção (o envio anterior continua sozinho).
+        if (showing || panel.sending) return recreate()
         NodeService.keepGrants(this, s.uris)
         panel.bind(s, null)
     }
@@ -221,10 +221,13 @@ class ShareActivity : Activity() {
             else -> return null
         }
         // Link com prévia: alguns apps põem a miniatura em clipData, sem EXTRA_STREAM; o que vale é o texto.
-        if (uris.isNotEmpty() || !i.hasExtra(Intent.EXTRA_TEXT)) i.clipData?.let { c -> for (k in 0 until c.itemCount) c.getItemAt(k).uri?.let { uris.add(it) } }
+        // Só vale para texto de verdade: foto com legenda que venha só em clipData continua sendo a foto.
+        val shared = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        val textOnly = uris.isEmpty() && !shared.isNullOrBlank() && i.type?.startsWith("text/") == true
+        if (!textOnly) i.clipData?.let { c -> for (k in 0 until c.itemCount) c.getItemAt(k).uri?.let { uris.add(it) } }
         // file:// daria ao app de origem acesso aos arquivos privados do RenanDrop; só content:// passa.
         uris.removeAll { it.scheme != "content" }
-        val text = if (uris.isEmpty()) i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
+        val text = if (uris.isEmpty()) shared else null
         return Staged(uris.toList(), emptyList(), text)
     }
 }

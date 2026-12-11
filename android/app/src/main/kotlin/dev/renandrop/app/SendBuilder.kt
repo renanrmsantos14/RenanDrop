@@ -224,7 +224,7 @@ class Staged(val uris: List<Uri>, val trees: List<Uri> = emptyList(), val text: 
         val names = ArrayList<String>()
         for (t in trees) names.add("Pasta ${SendBuilder.treeName(cr, t)}")
         names.addAll(ds.map { it.name })
-        if (!text.isNullOrEmpty()) names.add(text.take(500).trim().replace(Regex("\\s+"), " ").let { if (it.length > 80) it.take(80).trimEnd() + "…" else it })
+        if (!text.isNullOrEmpty()) names.add(text.take(500).trim().replace(Regex("\\s+"), " ").let { if (it.length > 80) it.take(80).dropLastWhile(Char::isHighSurrogate).trimEnd() + "…" else it })
         if (names.isEmpty()) return ""
         val total = ds.sumOf { maxOf(it.size, 0) }
         val more = count - 1

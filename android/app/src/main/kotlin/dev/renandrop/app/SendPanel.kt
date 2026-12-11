@@ -39,7 +39,8 @@ class SendPanel(
     private val hint = ui.muted("", 12f)
     private val selected = LinkedHashSet<String>()
     private var touched = false
-    private var sending = false
+    var sending = false
+        private set
     private var copying = false
     private var preselect: String? = null
     private var staged: Staged? = null

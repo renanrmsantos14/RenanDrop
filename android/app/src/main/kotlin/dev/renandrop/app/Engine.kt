@@ -703,7 +703,7 @@ class Engine(internal val app: Context) {
         io.execute { clipChanged() }
     }
 
-    /** Põe o item na área de transferência do sistema e o sobe ao topo (vai aos aparelhos ligados). */
+    /** Põe o item na área de transferência do sistema e o sobe ao topo: vai aos aparelhos ligados ou só aos escolhidos no Compartilhar. */
     fun clipCopy(id: String, sensitive: Boolean = false, cb: (ClipCopyResult) -> Unit = {}) = clipIo.execute {
         val c = clip()
         val payload = try {
@@ -836,13 +836,15 @@ class Engine(internal val app: Context) {
 
     private fun Clip.targets(to: Set<String>?) = devices().filter { to == null || it.id in to }
 
-    /** Espera até 4 s por uma conexão (uma vez, antes de um lote), com qualquer aparelho ou só os de `to`. Devolve se há. */
+    /** Sem nenhum conectado, espera até 4 s (uma vez, antes de um lote): por qualquer um ou, com `to`, por todos os ligados. Devolve se há conectado. */
     fun awaitClipConnection(c: Clip? = null, to: Set<String>? = null): Boolean {
         val clip = c ?: awaitClip(6_000) ?: return false
         fun connected() = clip.targets(to).any { it.connected }
+        // Escolhidos a dedo: espera todos, para o segundo não ficar só com o item na lista.
+        fun done() = if (to == null) connected() else clip.targets(to).none { it.on && !it.connected }
         if (!connected() && clip.targets(to).any { it.on }) {
             val end = System.currentTimeMillis() + 4_000
-            while (!connected() && System.currentTimeMillis() < end) Thread.sleep(150)
+            while (!done() && System.currentTimeMillis() < end) Thread.sleep(150)
         }
         return connected()
     }
