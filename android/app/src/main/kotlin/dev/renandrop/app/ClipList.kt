@@ -1,6 +1,8 @@
 package dev.renandrop.app
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
@@ -11,11 +13,13 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import dev.renandrop.protocol.TransferInfo
 import dev.renandrop.protocol.clip.ClipItem
 import dev.renandrop.protocol.clip.fold
@@ -102,6 +106,9 @@ fun decodeReduced(bytes: ByteArray, px: Int): Bitmap? {
 
 interface ClipRowActions {
     fun copy(c: ClipItem)
+
+    /** Copia o texto marcado como sensível: não entra no histórico do teclado nem nas prévias do sistema. */
+    fun copySensitive(c: ClipItem)
     fun pin(c: ClipItem)
     fun delete(c: ClipItem)
     fun originLabel(origin: String): String
@@ -141,6 +148,22 @@ class ClipRowView(private val ui: Ui, private val act: ClipRowActions) : RowView
         box.addView(actions, ui.lp(top = 4))
         view.background = ui.shape(ui.p.surface, 14f, ui.p.border)
         view.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(6))
+        // Texto: toque longo no cartão copia como sensível. O leitor de tela anuncia a ação com este nome.
+        view.setOnLongClickListener {
+            val c = item
+            if (c != null && c.kind == "text") {
+                act.copySensitive(c)
+                true
+            } else false
+        }
+        view.setAccessibilityDelegate(object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                if (item?.kind == "text") {
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Copiar como sensível"))
+                }
+            }
+        })
     }
 
     override fun bind(item: Recent) {
@@ -150,6 +173,7 @@ class ClipRowView(private val ui: Ui, private val act: ClipRowActions) : RowView
         if (key == shown) return
         shown = key
         this.item = c
+        view.isLongClickable = c.kind == "text"
         ui.setIfChanged(title, clipTitle(c))
         ui.setIfChanged(line, clipLine(c, origin))
         setBadge(c)
@@ -238,11 +262,23 @@ class ClipPanel(
         contentDescription = "Buscar copiados e arquivos"
         imeOptions = EditorInfo.IME_ACTION_SEARCH
         addTextChangedListener(watcher { main.removeCallbacks(typed); main.postDelayed(typed, 250) })
+        // Teclado aberto cobre o resultado: leva o campo para o topo visível quando o resize da janela assentar.
+        setOnFocusChangeListener { v, focused -> if (focused) v.postDelayed({ scrollToTop(v) }, 300) }
         setOnEditorActionListener { v, _, _ ->
             (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
             true
         }
     }
+    private fun scrollToTop(v: View) {
+        if (!v.isAttachedToWindow) return
+        var p = v.parent
+        while (p != null && p !is ScrollView) p = p.parent
+        val sv = p as? ScrollView ?: return
+        val r = android.graphics.Rect(0, 0, v.width, v.height)
+        sv.offsetDescendantRectToMyCoords(v, r)
+        sv.smoothScrollTo(0, maxOf(0, r.top - ui.dp(8)))
+    }
+
     private val filterRow = ui.hbox()
     private val noticeBox = ui.vbox()
     private val emptyBox = ui.vbox().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, ui.dp(28), 0, ui.dp(8)) }
@@ -329,7 +365,43 @@ class ClipPanel(
         renderEmpty(has, state)
     }
 
-    private class Note(val text: String, val bad: Boolean, val action: String?, val run: () -> Unit)
+    private class Note(val text: String, val bad: Boolean, val action: String?, val run: () -> Unit) {
+        var action2: String? = null
+        var run2: () -> Unit = {}
+    }
+
+    private val prefs = ui.ctx.getSharedPreferences("clip_ui", Context.MODE_PRIVATE)
+    private var legacyAt = 0L
+    private var legacyHere = false
+
+    /** O RenanClip antigo continua instalado? Consulta o sistema no máximo a cada 5 s. */
+    private fun legacyInstalled(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - legacyAt > 5_000) {
+            legacyAt = now
+            legacyHere = try {
+                @Suppress("DEPRECATION")
+                ui.ctx.packageManager.getPackageInfo(LEGACY_PACKAGE, 0)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+        return legacyHere
+    }
+
+    private fun openLegacyDetails() {
+        try {
+            ui.ctx.startActivity(
+                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$LEGACY_PACKAGE"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (_: Exception) {
+            ui.toast("Não foi possível abrir os detalhes do app")
+        }
+    }
 
     private fun renderNotices(s: Snapshot) {
         val cv = s.clip
@@ -344,7 +416,18 @@ class ClipPanel(
         if (cv.paused) notes.add(Note("Pausada: nada é copiado, enviado nem recebido. Use Retomar para voltar.", false, null) {})
         cv.status.warning?.let { notes.add(Note(it, false, null) {}) }
         if (loadFailed) notes.add(Note("Não deu para ler o histórico dos copiados.", true, "Tentar de novo") { reload() })
-        val key = notes.joinToString("|") { "${it.bad}:${it.text}:${it.action}" }
+        if (!prefs.getBoolean(LEGACY_DISMISSED, false) && legacyInstalled()) {
+            notes.add(
+                Note(
+                    "O RenanClip antigo ainda está instalado. O RenanDrop já faz o que ele fazia: pode desinstalar.", false,
+                    "Entendi", { prefs.edit().putBoolean(LEGACY_DISMISSED, true).apply(); renderNotices(s) },
+                ).apply {
+                    action2 = "Abrir detalhes do app"
+                    run2 = { openLegacyDetails() }
+                },
+            )
+        }
+        val key = notes.joinToString("|") { "${it.bad}:${it.text}:${it.action}:${it.action2}" }
         if (key == noticeKey) return
         noticeKey = key
         noticeBox.removeAllViews()
@@ -357,7 +440,13 @@ class ClipPanel(
             }
             box.addView(ui.text(n.text, 14f))
             val label = n.action
-            if (label != null) box.addView(ui.button(label, Ui.Kind.TEXT) { n.run() }, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 4))
+            val label2 = n.action2
+            if (label != null) {
+                val buttons = ui.hbox()
+                buttons.addView(ui.button(label, Ui.Kind.TEXT) { n.run() }, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT))
+                if (label2 != null) buttons.addView(ui.button(label2, Ui.Kind.TEXT) { n.run2() }, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT))
+                box.addView(buttons, ui.lp(top = 4))
+            }
             noticeBox.addView(box, ui.lp(top = 8))
         }
     }
@@ -464,6 +553,18 @@ class ClipPanel(
         }
     }
 
+    override fun copySensitive(c: ClipItem) {
+        engine.clipCopy(c.id, sensitive = true) { r ->
+            ui.toast(
+                when (r) {
+                    ClipCopyResult.OK -> "Copiado como sensível."
+                    ClipCopyResult.GONE -> "Esse item não existe mais"
+                    ClipCopyResult.FAILED -> "Não deu para copiar. Tente de novo."
+                },
+            )
+        }
+    }
+
     override fun pin(c: ClipItem) {
         engine.clipPin(c.id, !c.pinned)
     }
@@ -495,5 +596,7 @@ class ClipPanel(
 
     private companion object {
         const val PAGE = 50
+        const val LEGACY_PACKAGE = "app.renanclip"
+        const val LEGACY_DISMISSED = "legacy_notice_dismissed"
     }
 }

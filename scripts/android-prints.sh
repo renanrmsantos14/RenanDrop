@@ -108,3 +108,30 @@ shot lista-escuro 2
 adb shell cmd uimode night no
 open_list --es seed_clip empty
 shot lista-vazia 2
+
+# Ajustes, seção "Área de transferência" (canal aberto com a semente): rola até ela, claro e escuro.
+settings_clip() {
+  adb shell am start -W -S -n "$pkg/.MainActivity" --es seed_clip full
+  sleep 14
+  if bash scripts/android-tap.sh Ajustes; then
+    sleep 2
+    scroll_down
+    shot "ajustes-clip$1" 2
+    adb shell input keyevent KEYCODE_BACK
+  else
+    echo "Ajustes fora da tela: sem print de ajustes-clip$1"
+  fi
+}
+adb shell cmd uimode night no
+settings_clip ""
+adb shell cmd uimode night yes
+settings_clip "-escuro"
+adb shell cmd uimode night no
+
+# Pareamento: o pedido de mentira só existe no build de depuração (seed_pair).
+adb shell am start -W -S -n "$pkg/.MainActivity" --ez seed_pair true
+shot parear 4
+adb shell cmd uimode night yes
+adb shell am start -W -S -n "$pkg/.MainActivity" --ez seed_pair true
+shot parear-escuro 4
+adb shell cmd uimode night no

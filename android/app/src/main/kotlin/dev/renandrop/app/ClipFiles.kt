@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PersistableBundle
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import dev.renandrop.protocol.clip.Payload
@@ -64,14 +65,19 @@ object ClipSystem {
     private val main = Handler(Looper.getMainLooper())
 
     /** Monta o `ClipData` do conteúdo. Grava em disco (imagem e arquivo): chame fora da thread principal. */
-    fun build(ctx: Context, id: String, p: Payload): ClipData = when (p) {
+    fun build(ctx: Context, id: String, p: Payload, sensitive: Boolean = false): ClipData = when (p) {
         is Payload.Text -> ClipData.newPlainText("RenanDrop", p.text)
         is Payload.Image -> ClipData.newUri(ctx.contentResolver, "RenanDrop", share(ctx, id, "imagem.png", p.png))
         is Payload.File -> ClipData(
             ClipDescription(p.name, arrayOf(p.mime.ifEmpty { "application/octet-stream" })),
             ClipData.Item(share(ctx, id, p.name, p.bytes)),
         )
+    }.also {
+        // Fora do histórico do teclado e das prévias do sistema.
+        if (sensitive) it.description.extras = PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
     }
+
+    private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
     /** Põe no sistema (de qualquer thread). `done(true)` = o sistema aceitou; `false` = recusou. Chamado na thread principal. */
     fun set(ctx: Context, data: ClipData, done: ((Boolean) -> Unit)? = null) {

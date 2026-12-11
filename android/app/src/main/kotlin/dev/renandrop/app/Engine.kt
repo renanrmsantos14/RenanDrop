@@ -712,7 +712,7 @@ class Engine(private val app: Context) {
     }
 
     /** Põe o item na área de transferência do sistema e o sobe ao topo (vai aos aparelhos ligados). */
-    fun clipCopy(id: String, cb: (ClipCopyResult) -> Unit = {}) = clipIo.execute {
+    fun clipCopy(id: String, sensitive: Boolean = false, cb: (ClipCopyResult) -> Unit = {}) = clipIo.execute {
         val c = clip()
         val payload = try {
             c?.payload(id)
@@ -723,7 +723,7 @@ class Engine(private val app: Context) {
             main.post { cb(ClipCopyResult.GONE) }
         } else {
             val data = try {
-                ClipSystem.build(app, id, payload)
+                ClipSystem.build(app, id, payload, sensitive)
             } catch (_: Exception) {
                 null
             } catch (_: OutOfMemoryError) {
