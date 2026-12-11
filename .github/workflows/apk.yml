@@ -1,9 +1,15 @@
 name: APK
 
-# APK debug (não assinado) do app Android, como artefato. Sem segredos: o APK assinado é do release.yml.
+# APK debug (não assinado) do app Android, como artefato, e os testes do android/protocol contra o
+# núcleo Rust. Sem segredos: o APK assinado é do release.yml.
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
+    paths:
+      - "android/**"
+      - "core/**"
+      - "scripts/bump-version.py"
+      - ".github/workflows/apk.yml"
   pull_request:
     paths:
       - "android/**"
@@ -55,3 +61,40 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+  # Testes JVM do protocolo. O InteropTest e o ClipInteropTest falam com o renandrop-cli (núcleo
+  # Rust) em loopback: sem o binário eles falham, não pulam.
+  protocolo:
+    name: Protocolo (Kotlin e Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: renandrop-cli
+        run: cargo build --release -p renandrop-core --bin renandrop-cli --locked
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: wrapper
+      - name: Testes do protocolo
+        working-directory: android
+        run: ./gradlew --no-daemon :protocol:test
+      - name: Contagem dos testes
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          total = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for f in sorted(glob.glob("android/protocol/build/test-results/test/*.xml")):
+              a = ET.parse(f).getroot().attrib
+              print(a["name"], {k: int(a[k]) for k in total}, a["time"] + " s")
+              for k in total:
+                  total[k] += int(a[k])
+          print("TOTAL", total)
+          assert total["tests"] > 0 and total["skipped"] == 0
+          PY

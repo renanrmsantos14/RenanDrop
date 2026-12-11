@@ -112,7 +112,14 @@ class KEvents {
 }
 
 /** Processo `renandrop-cli` (núcleo Rust) controlado por stdin/stdout. */
-class RustCli(val name: String, val profile: File, val recv: File, val port: Int = freePort()) : Closeable {
+class RustCli(
+    val name: String,
+    val profile: File,
+    val recv: File,
+    val port: Int = freePort(),
+    /** Abre também a área de transferência (`serve --clip`). */
+    clip: Boolean = false,
+) : Closeable {
     val events = CopyOnWriteArrayList<Map<String, Any?>>()
     private val proc: Process
     val id: String
@@ -126,6 +133,7 @@ class RustCli(val name: String, val profile: File, val recv: File, val port: Int
             cli, "serve", "--profile", profile.path, "--port", port.toString(), "--name", name,
             "--recv", recv.path, "--no-discovery",
         )
+        if (clip) pb.command().add("--clip")
         pb.redirectError(ProcessBuilder.Redirect.DISCARD)
         proc = pb.start()
         val t = Thread {
@@ -151,6 +159,18 @@ class RustCli(val name: String, val profile: File, val recv: File, val port: Int
     fun cmd(line: String) {
         proc.outputStream.write((line + "\n").toByteArray())
         proc.outputStream.flush()
+    }
+
+    /** Manda um comando e espera a resposta dele (o primeiro evento `type` que vier depois). */
+    fun ask(line: String, type: String): Map<String, Any?> {
+        val from = events.size
+        cmd(line)
+        var found: Map<String, Any?>? = null
+        waitUntil(20_000, "Rust: resposta a '$line'") {
+            found = events.drop(from).firstOrNull { it["type"] == type }
+            found != null
+        }
+        return found!!
     }
 
     fun await(timeoutMs: Long = 20_000, what: String, pred: (Map<String, Any?>) -> Boolean): Map<String, Any?> {
