@@ -3,6 +3,7 @@ package dev.renandrop.app
 import dev.renandrop.protocol.Direction
 import dev.renandrop.protocol.TransferInfo
 import dev.renandrop.protocol.TransferState
+import dev.renandrop.protocol.clip.ClipItem
 
 /** O que aparece em "Recentes": cabeçalho de dia, transferência em andamento (ou envio que falhou e pode repetir) e o histórico. */
 sealed interface Recent {
@@ -15,6 +16,11 @@ sealed interface Recent {
 
     data class Live(val t: TransferInfo) : Recent {
         override val key get() = "t:${t.id}"
+    }
+
+    /** Item copiado (texto, imagem ou arquivo da área de transferência), na mesma lista dos arquivos. */
+    data class Clip(val item: ClipItem) : Recent {
+        override val key get() = "c:${item.id}"
     }
 
     /** `times`: envios iguais seguidos somados neste cartão; `anchor`: o mais antigo deles, para a chave não mudar a cada repetição. */

@@ -52,7 +52,14 @@ data class OfferView(val tid: String, val peerId: String, val peerName: String, 
  * Estado da área de transferência para a tela. `revision` sobe a cada mudança no histórico: ao mudar, a tela
  * pede a lista de novo com [Engine.clipHistory] (o histórico não viaja no [Snapshot]).
  */
-data class ClipView(val status: Status, val settings: ClipSettings, val devices: List<DeviceView>, val revision: Int) {
+data class ClipView(
+    val status: Status,
+    val settings: ClipSettings,
+    val devices: List<DeviceView>,
+    val revision: Int,
+    /** Id deste aparelho: é a origem dos itens copiados aqui (a lista mostra "Este aparelho"). */
+    val selfId: String? = null,
+) {
     val paused: Boolean get() = settings.paused
     val active: Boolean get() = status.state == "active"
 
@@ -634,9 +641,9 @@ class Engine(private val app: Context) {
         val c = n?.clip
         val st = if (clipFail != null) Status("error", clipFail) else n?.clipStatus() ?: Status("off")
         clipView = try {
-            ClipView(st, c?.settings() ?: ClipSettings(), c?.devices().orEmpty(), clipRev.get())
+            ClipView(st, c?.settings() ?: ClipSettings(), c?.devices().orEmpty(), clipRev.get(), n?.id)
         } catch (_: Exception) {
-            ClipView(st, ClipSettings(), emptyList(), clipRev.get())
+            ClipView(st, ClipSettings(), emptyList(), clipRev.get(), n?.id)
         }
     }
 
@@ -659,6 +666,42 @@ class Engine(private val app: Context) {
             emptyList()
         }
         main.post { cb(r) }
+    }
+
+    /** Como [clipHistory], mas `null` quando a leitura falhou (a tela mostra "Tentar de novo" em vez de "vazio"). */
+    fun clipLoad(query: String, kind: String?, limit: Int, cb: (List<ClipItem>?) -> Unit) = probes.execute {
+        val r = try {
+            clip()?.history(query, kind, limit) ?: clipStore?.history(query, kind, limit)
+        } catch (_: Exception) {
+            null
+        }
+        main.post { cb(r) }
+    }
+
+    /** Miniatura de uma imagem (ou arquivo de imagem) do histórico, reduzida a `px` ao ler. Fora da thread principal; `cb(null)` = sem miniatura. */
+    fun clipThumb(id: String, px: Int, cb: (android.graphics.Bitmap?) -> Unit) = probes.execute {
+        val bmp = try {
+            val bytes = when (val p = clip()?.payload(id)) {
+                is Payload.Image -> p.png
+                is Payload.File -> if (p.mime.startsWith("image/")) p.bytes else null
+                else -> null
+            }
+            bytes?.let { decodeReduced(it, px) }
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+        main.post { cb(bmp) }
+    }
+
+    /** Só as provas de tela em build de depuração (`DebugSeed`) usam: o histórico do canal, para semear itens de mentira. */
+    internal fun clipStoreForSeed(): SqliteClipStore? = clipStore
+
+    /** Avisa a tela que o histórico mudou por fora do motor (semente de depuração). */
+    internal fun clipHistoryChanged() {
+        clipRev.incrementAndGet()
+        io.execute { refreshClip(); publishSoon() }
     }
 
     /** Põe o item na área de transferência do sistema e o sobe ao topo (vai aos aparelhos ligados). `cb(false)` = sumiu. */

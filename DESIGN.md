@@ -28,3 +28,8 @@ Fonte da verdade visual: `app/ui/style.css` (variáveis em `:root`). Nativo, dis
 
 ## Acessibilidade
 - Foco visível 2 px `--accent`; interruptor = `role="switch"`; modal e gaveta fecham com clique fora, X e Esc.
+
+## Android
+- Mesma lista do PC: aparelhos no topo, depois "Recentes" com busca, filtro Tudo / Copiados / Arquivos, Pausar e Limpar; mantém o visual atual do app (cartões 14 dp, pílulas, tema claro e escuro).
+- Copiado: ícone ou miniatura, trecho, "origem · hora" e três ações (Copiar, Fixar, Apagar), alvo de 48 dp com o texto como rótulo de leitor de tela.
+- Interruptor "Área de transferência" dentro do cartão do aparelho pareado: segue ativo com o aparelho fora da rede, para dar sempre para desligar.

@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import dev.renandrop.protocol.Direction
 import dev.renandrop.protocol.TransferInfo
 import dev.renandrop.protocol.TransferState
+import dev.renandrop.protocol.clip.DeviceView
 
 interface RowActions {
     fun pair(p: PeerRow)
@@ -24,6 +25,9 @@ interface RowActions {
     fun sendAgain(e: HistoryEntry)
     fun open(e: HistoryEntry)
     fun showFolder(e: HistoryEntry)
+
+    /** Liga ou desliga a área de transferência com este aparelho pareado. */
+    fun clipDevice(p: PeerRow, on: Boolean)
 }
 
 /** Estado de um aparelho no cartão: "Pronto", "Fora da rede", "Enviando 42%" ou "Toque para parear". */
@@ -55,6 +59,20 @@ class DeviceCardView(private val ui: Ui, private val act: RowActions) : RowView<
     private val more = ui.iconButton(Icon.MORE, "Mais opções", ui.p.muted) { item?.let { act.peerMenu(it) } }
     private var item: PeerRow? = null
     private var iconKey: String? = null
+    private var silent = false
+
+    // "Área de transferência" por aparelho: a linha toda (48 dp) liga e desliga; fica ativa mesmo com o aparelho fora da rede, para dar para desligar sempre.
+    private val clipSwitch = ui.switch("Área de transferência", false) { on -> if (!silent) item?.let { act.clipDevice(it, on) } }
+        .apply { minimumHeight = ui.dp(48) }
+    private val clipRow = ui.hbox().apply {
+        minimumHeight = ui.dp(48)
+        isClickable = true
+        visibility = View.GONE
+        background = ui.ripple(ui.shape(Color.TRANSPARENT, 10f))
+        addView(ui.muted("Área de transferência", 12f).apply { maxLines = 2 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(6) })
+        addView(clipSwitch)
+        setOnClickListener { clipSwitch.toggle() }
+    }
 
     init {
         val card = view as FrameLayout
@@ -69,6 +87,7 @@ class DeviceCardView(private val ui: Ui, private val act: RowActions) : RowView<
         col.addView(iconHolder, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
         col.addView(name, ui.lp(top = 10))
         col.addView(state, ui.lp(top = 4))
+        col.addView(clipRow, ui.lp(top = 6))
         card.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         card.addView(more, FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP or Gravity.END))
         card.setOnClickListener {
@@ -115,6 +134,16 @@ class DeviceCardView(private val ui: Ui, private val act: RowActions) : RowView<
     }
 
     override fun bind(item: PeerRow) = bind(item, null)
+
+    /** `dev`: a chave deste aparelho na área de transferência; `null` = o canal está fechado ou o aparelho não é pareado (a linha some). */
+    fun bindClip(dev: DeviceView?) {
+        ui.visible(clipRow, dev != null && item?.paired == true)
+        if (dev == null) return
+        silent = true
+        if (clipSwitch.isChecked != dev.on) clipSwitch.isChecked = dev.on
+        silent = false
+        clipSwitch.contentDescription = "Área de transferência com ${dev.name}"
+    }
 }
 
 /** Cartão tracejado "Parear / adicionar por nome ou IP". */
@@ -205,7 +234,7 @@ class RecentRowView(private val ui: Ui, private val act: RowActions) : RowView<R
         var note: String? = null
         val key: String
         when (item) {
-            is Recent.Day -> return
+            is Recent.Day, is Recent.Clip -> return
             is Recent.Live -> {
                 val t = item.t
                 setBadge(fileKind(t.summary, t.files), null)

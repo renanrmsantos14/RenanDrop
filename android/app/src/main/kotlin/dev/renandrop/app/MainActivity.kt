@@ -71,10 +71,8 @@ class MainActivity : Activity(), RowActions {
     private val cards = LinkedHashMap<String, DeviceCardView>()
     private var gridViews: List<View> = emptyList()
 
-    // recentes
-    private lateinit var recentList: KeyedList<Recent>
-    private lateinit var recentBox: LinearLayout
-    private lateinit var clearRecent: TextView
+    // lista única: copiados e arquivos
+    private lateinit var clipPanel: ClipPanel
 
     // ajustes
     private var settingsLayer: Overlay.Layer? = null
@@ -133,6 +131,11 @@ class MainActivity : Activity(), RowActions {
             // Provas de tela no emulador do CI: o histórico de lá nasce vazio.
             i.removeExtra(EXTRA_SEED)
             engine.seedHistory(sampleHistory(System.currentTimeMillis(), samplePhoto()))
+        }
+        // Só existe no build de depuração (no release o objeto não faz nada): semeia os copiados de mentira das provas de tela.
+        i.getStringExtra(EXTRA_SEED_CLIP)?.let {
+            i.removeExtra(EXTRA_SEED_CLIP)
+            DebugSeed.seed(engine, it)
         }
         if (i.getBooleanExtra(EXTRA_SEND, false)) {
             i.removeExtra(EXTRA_SEND)
@@ -250,20 +253,15 @@ class MainActivity : Activity(), RowActions {
         }
         content.addView(emptyState)
 
-        // Recentes: em andamento no topo, histórico abaixo, "Limpar" no fim
-        recentBox = ui.vbox()
-        content.addView(recentBox)
-        recentBox.addView(ui.text("Recentes", 14f, p.muted, true).apply { setPadding(ui.dp(4), ui.dp(24), 0, ui.dp(2)) })
-        val list = ui.vbox()
-        recentBox.addView(list)
-        recentList = KeyedList(list, { it.key }, { if (it is Recent.Day) DayRowView(ui) else RecentRowView(ui, this) })
-        clearRecent = ui.button("Limpar", Ui.Kind.GHOST) {
-            confirm("Limpar os recentes?", "Isso apaga só a lista. Os arquivos recebidos continuam na pasta.", "Limpar", true) {
-                engine.clearFinished()
-                engine.clearHistory()
-            }
+        // Lista única: copiados e arquivos (enviados e recebidos) juntos, pela hora
+        clipPanel = ClipPanel(ui, engine, this) { onOk ->
+            confirm(
+                "Limpar o histórico?",
+                "Apaga os itens copiados e as transferências concluídas. Os itens fixados ficam, e os arquivos já recebidos continuam na pasta de recebimento.",
+                "Limpar", true,
+            ) { onOk() }
         }
-        recentBox.addView(clearRecent, ui.lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, top = 8))
+        content.addView(clipPanel.view)
 
         // Botão flutuante "Enviar arquivos": inteiro no topo; ao rolar, fica só o ícone para não cobrir os cartões.
         val fabLabel = ui.text("Enviar", 15f, p.onAccent, true)
@@ -371,10 +369,7 @@ class MainActivity : Activity(), RowActions {
         showStatus(s)
         updateGrid(s)
         ui.visible(tsChip, s.tailscale != TailscaleStatus.OK)
-        val recents = recentItems(s)
-        recentList.update(recents)
-        ui.visible(recentBox, recents.isNotEmpty())
-        ui.visible(clearRecent, recents.any { it is Recent.Past || (it is Recent.Live && it.t.finished) })
+        clipPanel.render(s)
         if (sheetLayer != null) sendPanel.render(s)
         settingsRefresh?.invoke()
         syncAsk(s)
@@ -398,6 +393,8 @@ class MainActivity : Activity(), RowActions {
     /** Grade de 2 colunas: pareados, depois encontrados, depois o cartão de parear. Os cartões são reaproveitados (um toque não se perde com o progresso). */
     private fun updateGrid(s: Snapshot) {
         val peers = (s.peers + s.nearby).distinctBy { it.id }
+        val clipOpen = s.clip.status.state == "active" || s.clip.status.state == "paused"
+        val clipDevices = s.clip.devices.associateBy { it.id }
         val moving = HashMap<String, TransferInfo>()
         for (t in s.transfers) if (t.state == TransferState.SENDING || t.state == TransferState.RECEIVING) moving.putIfAbsent(t.peerId, t)
         for (id in cards.keys.filter { k -> peers.none { it.id == k } }) cards.remove(id)
@@ -405,6 +402,7 @@ class MainActivity : Activity(), RowActions {
         for (p in peers) {
             val card = cards.getOrPut(p.id) { DeviceCardView(ui, this) }
             card.bind(p, moving[p.id])
+            card.bindClip(if (clipOpen) clipDevices[p.id] else null)
             views.add(card.view)
         }
         if (peers.isNotEmpty()) views.add(addCard)
@@ -585,6 +583,10 @@ class MainActivity : Activity(), RowActions {
 
     override fun showFolder(e: HistoryEntry) {
         if (!Opener.launch(this, Opener.folder(e.saved), Opener.downloads())) ui.toast("Não foi possível abrir a pasta")
+    }
+
+    override fun clipDevice(p: PeerRow, on: Boolean) {
+        engine.clipSetDevice(p.id, on) { err -> if (err != null) ui.toast(err) }
     }
 
     /** Menu do aparelho (toque longo ou ⋯): folha com as ações. */
@@ -1078,6 +1080,9 @@ class MainActivity : Activity(), RowActions {
 
         /** Só em build de depuração: troca o histórico por exemplos (provas de tela do CI). */
         const val EXTRA_SEED = "seed"
+
+        /** Provas de tela da lista única: `full`, `empty`, `paused` ou `resume` (só faz algo no build de depuração, ver `DebugSeed`). */
+        const val EXTRA_SEED_CLIP = "seed_clip"
         private const val STATE_SETTINGS = "settings"
         private const val STATE_SETTINGS_Y = "settingsY"
         private const val REQ_FILES = 11
