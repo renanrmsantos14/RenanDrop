@@ -1,13 +1,13 @@
 # Unificar RenanClip no RenanDrop
 
 - Nível: 3 (migra o histórico real do RenanClip e muda quem recebe a área de transferência)
-- Etapa: 6 de 7 Revisar e verificar
-- Próximo passo: PR para a main
+- Etapa: 7 de 7 Entregar
+- Próximo passo: Renan decide a Crítica A (merge do PR)
 - Branch e PR: feat/unificar-renanclip · ainda não
 - Protótipo: C, lista única com filtro (Tudo, Copiados, Arquivos)
 - Go: 11/12/2026 10:32, Renan (construção até o PR; ações críticas com card próprio)
 - PROD: ainda não
-- Atualizado: 11/12/2026 10:32
+- Atualizado: 11/12/2026 12:36
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -37,14 +37,14 @@
 | 5 | Android: SQLite, serviço único, bloco, dois alvos de compartilhar (Sonnet) | 2 | 2, 3, 7 | testes JVM e `android-smoke` | 3 | Feito: `NodeService` do Android com SQLite, bloco rápido e dois alvos de compartilhar (`Clip*.kt`, `SqliteClipStore.kt`) |
 | 6 | Android: lista única, filtros, chave por aparelho, ajustes (Sonnet) (tela: ui-ux-pro-max, emil-design-eng) | 5 | 3, 5 | prints do emulador no CI | 3 | Feito: lista única na tela principal do Android (`ClipList.kt`), prints no `android-prints.sh` |
 | 7 | PC: trazer histórico e encerrar o antigo (Opus) | 3, 4 | 8, 9 | CI Windows e Linux com RenanClip real v0.0.16 e banco de teste: linhas iguais, repetir após apagar, falha no meio, volta | 3 | Feito: importa o histórico do RenanClip e o encerra com um clique (`legacy*.rs`, `core/src/clip/legacy.rs`), testes `clip_legado.rs` e `e2e-clip-legado.py` |
-| 8 | Revisão adversarial do diff, skills `verificar-*`, docs, PR para a main (Opus) | 1 a 7 | todos | revisão sem achado válido, CI verde | 3 | |
+| 8 | Revisão adversarial do diff, skills `verificar-*`, docs, PR para a main (Opus) | 1 a 7 | todos | revisão sem achado válido, CI verde | 3 | Feito: revisão Opus em duas rodadas, tudo corrigido; CI, APK e emulador (34 e 35) verdes em 2c1e1b3 |
 | 9 | Crítica A: publicar | 8 | 10 | ver ações críticas | 4 | |
 | 10 | Crítica B: trazer histórico no notebook | 9 | 1, 8, 9 | ver ações críticas | 4 | |
 
 ## Ações críticas (só nível 3)
 | # | Ação | Alvo real (ambiente, tabela, registros) | Simulação | Backup conferido | Plano de volta | Executada em |
 |---|---|---|---|---|---|---|
-| A | Merge na `main` (publica; quem instalar passa a compartilhar a área de transferência) | release do RenanDrop para PC e Android; aparelhos pareados (contar no notebook antes do card) | CI com os binários do PR, inclusive contra a v0.0.19 | tag v0.0.19 e seus arquivos no release | na hora: "Pausar" ou desligar a chave do aparelho; depois reverter o PR, publicar e instalar em cada um. O que já foi enviado não volta | |
+| A | Merge na `main` (publica; quem instalar passa a compartilhar a área de transferência) | release do RenanDrop para PC e Android; aparelhos pareados (contar no notebook antes do card) | CI com os binários do PR; a versão antiga foi simulada (nó sem a área de transferência), não com o executável da v0.0.19 | tag v0.0.19 e seus arquivos no release | na hora: "Pausar" ou desligar a chave do aparelho; depois reverter o PR, publicar e instalar em cada um. O que já foi enviado não volta | |
 | B | Clicar em "Trazer histórico e encerrar o RenanClip" | notebook Windows, `%APPDATA%\RenanClip\renanclip.db` (contar itens e fixados antes do card) | tarefa 7, em cópia | o próprio original, só lido; mesmas linhas antes e depois | abrir o `renanclip.exe` antigo; valor do início automático guardado em arquivo | |
 
 ## Pendências e fora de escopo
@@ -56,5 +56,9 @@
 - Ciclo 2 (spec): 5 achados válidos e corrigidos (repasse por terceiro, ajustes importados, limpeza do importado, religar só de um lado, permissão velha após voltar de versão).
 - Ciclo 3 (spec): nenhum alto; 4 médios corrigidos (fixado na importação, códigos persistidos, origem trocada, marcador em saída limpa). Limite de 3 ciclos atingido, nada em aberto.
 
+- Ciclo 1 (diff): nenhum alto, 6 médios e 14 baixos, corrigidos.
+- Ciclo 2 (diff): 2 altos (testes que não compilavam; vigia do RenanClip parando após importar), 6 médios e 11 baixos, corrigidos. Os consertos do ciclo 2 foram conferidos pelo CI, sem um terceiro ciclo.
+
 ## Retro
--
+- A revisão pegou o que os testes não pegavam (vigia parando após importar). Deixou passar três testes frágeis, que só o CI mostrou.
+- Um subagente contornou uma vez, com `tail --pid`, o hook que barra espera em primeiro plano.
