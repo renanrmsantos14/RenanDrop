@@ -4,6 +4,7 @@
 mod clip;
 mod control;
 mod edge;
+mod installer;
 mod integration;
 mod splash;
 mod updater;
@@ -239,7 +240,7 @@ fn update_settings(st: St, patch: Value) -> Res<Settings> {
     // Aplica no sistema antes de gravar: se falhar, a configuração não fica dizendo o contrário.
     if let Some(v) = patch.get("autostart").and_then(Value::as_bool) {
         if v != old {
-            integration::set_autostart(&st.exe, v).map_err(err)?;
+            integration::set_autostart(&installer::preferred(&st.exe), v).map_err(err)?;
         }
     }
     let text = |k: &str| {
@@ -368,7 +369,8 @@ fn check_update(app: AppHandle) -> updater::State {
     run_update_check(&app)
 }
 
-/// Baixa, confere a assinatura, troca o executável e reabre o app. Em qualquer falha nada é instalado.
+/// Baixa, confere a assinatura, troca o executável (ou, no app instalado, entrega o pacote ao
+/// Velopack) e reabre o app. Em qualquer falha nada é instalado.
 #[tauri::command(async)]
 fn install_update(app: AppHandle) -> Res<()> {
     let st = app.state::<App>();
@@ -391,9 +393,18 @@ fn install_update(app: AppHandle) -> Res<()> {
     };
     set_update_state(&app, updater::State::Installing, Some(found.clone()));
     splash::installing(&app, &cfg.current, &found.version);
+    let hidden = app.get_webview_window("main").is_none();
+    let root = installer::root(&st.exe);
     let installed = updater::download_verified(&cfg, &found).and_then(|bin| {
         splash::status(&app, "Instalando…");
-        updater::replace_exe(&st.exe, &bin)
+        match &root {
+            Some(root) => {
+                installer::stage(root, &found.asset, &bin)?;
+                let args = updater::relaunch_args(&st.argv, hidden);
+                installer::apply_on_exit(&found.asset, &args)
+            }
+            None => updater::replace_exe(&st.exe, &bin),
+        }
     });
     if let Err(e) = installed {
         log::warn!("atualização descartada: {e:#}");
@@ -404,7 +415,11 @@ fn install_update(app: AppHandle) -> Res<()> {
         ));
     }
     splash::status(&app, "Reiniciando…");
-    let hidden = app.get_webview_window("main").is_none();
+    if root.is_some() {
+        // O Velopack espera este processo sair, aplica o pacote e reabre o app.
+        quit_app(&app);
+        return Ok(());
+    }
     if let Err(e) = updater::relaunch(&st.exe, &st.argv, hidden) {
         splash::close(&app);
         return Err(update_failed(
@@ -663,6 +678,10 @@ fn init_log() {
 
 fn main() {
     init_log();
+    // Primeiro de tudo: chamado pelo instalador, o processo faz o gancho e sai aqui.
+    if !std::env::args().any(|a| a == "--clip-popup") {
+        installer::startup();
+    }
     // O contexto do Tauri é gerado uma vez só: serve ao app e à lista rápida (processo filho).
     let context = tauri::generate_context!();
     if std::env::args().any(|a| a == "--clip-popup") {
@@ -683,6 +702,9 @@ fn main() {
     if args.relaunch {
         // Veio de uma atualização: o processo anterior ainda está saindo e segura a porta.
         control::wait_free(ctrl_port, std::time::Duration::from_secs(15));
+    }
+    if !args.no_integration {
+        installer::take_over(&exe, ctrl_port);
     }
     // Só depois da espera: no Windows o `.old` é o executável do processo anterior até ele sair.
     updater::cleanup_old(&exe, if args.relaunch { 20 } else { 1 });
@@ -721,7 +743,7 @@ fn main() {
 
     let autostart = engine.settings().autostart;
     if !args.no_integration {
-        let exe = exe.clone();
+        let exe = installer::preferred(&exe);
         std::thread::spawn(move || {
             if let Err(e) = integration::install_context_menu(&exe) {
                 log::warn!("menu de contexto: {e}");
@@ -732,6 +754,12 @@ fn main() {
         });
     }
 
+    let update_cfg = updater::Cfg::production(&current_version()).map(|mut c| {
+        if installer::root(&exe).is_some() {
+            c.asset = installer::PACKAGE.into();
+        }
+        c
+    });
     let start_paths = args.send;
     let edge_on = !args.no_edge;
     let hidden = args.hidden && start_paths.is_empty();
@@ -746,7 +774,7 @@ fn main() {
             notified: Mutex::new(HashSet::new()),
             exe,
             argv: std::env::args().skip(1).collect(),
-            update_cfg: updater::Cfg::production(&current_version()),
+            update_cfg,
             update: Mutex::new(UpdateSt::default()),
         })
         .invoke_handler(tauri::generate_handler![
@@ -805,6 +833,17 @@ fn main() {
             if let (Some(l), Some(token)) = (listener, token) {
                 let h = h.clone();
                 control::serve(l, token, move |m| match m.cmd {
+                    // Só em build de depuração (teste ponta a ponta do instalador).
+                    Some(c) if cfg!(debug_assertions) && c == "update-install" => {
+                        let h = h.clone();
+                        std::thread::spawn(move || {
+                            run_update_check(&h);
+                            if let Err(e) = install_update(h) {
+                                log::warn!("update-install: {e}");
+                            }
+                        });
+                        None
+                    }
                     Some(c) => Some(clip::control(&c).to_string()),
                     None => {
                         stage(&h, m.paths);

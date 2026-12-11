@@ -163,21 +163,23 @@ pub fn parse_release(json: &str) -> Result<Release> {
 }
 
 /// `None` se o release não é mais novo que `current`. Erro se é mais novo mas falta o binário
-/// da plataforma ou a assinatura dele (nesse caso nada deve ser instalado).
+/// da plataforma ou a assinatura dele (nesse caso nada deve ser instalado). `{version}` em `asset`
+/// vira a versão do release.
 pub fn find_update(rel: &Release, current: &str, asset: &str) -> Result<Option<Update>> {
     if !is_newer(&rel.version, current) {
         return Ok(None);
     }
+    let asset = asset.replace("{version}", &rel.version);
     let find = |n: &str| rel.assets.iter().find(|a| a.name == n);
-    let bin = find(asset).ok_or_else(|| anyhow!("o release {} não tem {asset}", rel.version))?;
+    let bin = find(&asset).ok_or_else(|| anyhow!("o release {} não tem {asset}", rel.version))?;
     let sig_name = format!("{asset}.sig");
     let sig = find(&sig_name)
         .ok_or_else(|| anyhow!("o release {} não tem a assinatura {sig_name}", rel.version))?;
     Ok(Some(Update {
         version: rel.version.clone(),
-        asset: asset.to_string(),
         url: bin.url.clone(),
         sig_url: sig.url.clone(),
+        asset,
     }))
 }
 
@@ -188,6 +190,20 @@ mod tests {
     fn par() -> ([u8; 32], [u8; 32]) {
         let (s, p) = generate_keypair();
         (parse_key(&s).unwrap(), parse_key(&p).unwrap())
+    }
+
+    #[test]
+    fn nome_do_pacote_leva_a_versao_do_release() {
+        let a = |n: &str| Asset {
+            name: n.into(),
+            url: n.into(),
+        };
+        let rel = Release {
+            version: "0.0.3".into(),
+            assets: vec![a("P-0.0.3-full.nupkg"), a("P-0.0.3-full.nupkg.sig")],
+        };
+        let u = find_update(&rel, "0.0.2", "P-{version}-full.nupkg");
+        assert_eq!(u.unwrap().unwrap().asset, "P-0.0.3-full.nupkg");
     }
 
     #[test]

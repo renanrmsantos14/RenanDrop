@@ -584,11 +584,15 @@ function historyRow(e) {
 }
 
 function noticeBox(kind, text, ...btns) {
-  return h("div", { class: "notice " + kind, role: kind === "bad" ? "alert" : "status" }, icon("alert"), h("span", { class: "grow", text }), btns);
+  return h("div", { class: "notice " + kind, role: kind === "bad" ? "alert" : "status" }, icon(kind === "info" ? "down" : "alert"), h("span", { class: "grow", text }), btns);
 }
 function renderNotices() {
   const st = CLIP.state;
   const out = [];
+  const u = upd();
+  if (u.state === "available") out.push(noticeBox("info", `Versão ${u.version} disponível.`, h("button", { class: "btn small primary", text: "Atualizar", title: "Baixa, confere a assinatura e reinicia o RenanDrop", onclick: installNow })));
+  else if (u.state === "installing") out.push(noticeBox("info", "Baixando a atualização… o RenanDrop reinicia sozinho."));
+  else if (u.state === "error" && installAsked) out.push(noticeBox("bad", u.message, h("button", { class: "btn small", text: "Tentar de novo", onclick: retryUpdate })));
   if (st) {
     if (st.state === "error") out.push(noticeBox("bad", `A área de transferência não abriu: ${(st.error || "erro desconhecido").replace(/[.\s]+$/, "")}. O envio de arquivos segue funcionando.`, h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
     else if (st.state === "off") out.push(noticeBox("warn", "A área de transferência está desligada.", h("button", { class: "btn small", text: "Tentar de novo", onclick: retryClip })));
@@ -927,11 +931,14 @@ function openSettings() {
     drawDrawer();
   }).catch(() => {});
 }
+/** A pessoa pediu para instalar: só aí uma falha vira aviso na janela. */
+let installAsked = false;
 const upd = () => S.snap?.update || { state: "idle" };
 const installing = () => upd().state === "installing";
 /** Ponto na engrenagem quando há versão nova esperando. */
 function markUpdate() {
   $("btn-settings").classList.toggle("has-update", upd().state === "available");
+  renderNotices();
 }
 async function checkNow() {
   if (["checking", "installing"].includes(upd().state)) return;
@@ -945,10 +952,12 @@ function installNow() {
   if (installing()) return;
   const go = async () => {
     closeModal("install");
+    installAsked = true;
     S.snap.update = { state: "installing" };
+    markUpdate();
     drawDrawer();
     // Sucesso: o app reinicia. Falha: o estado "error" chega pelo evento e aparece no bloco.
-    try { await invoke("install_update"); } catch (e) { if (installing()) { S.snap.update = { state: "error", message: String(e) }; drawDrawer(); } }
+    try { await invoke("install_update"); } catch (e) { if (installing()) { S.snap.update = { state: "error", message: String(e) }; markUpdate(); drawDrawer(); } }
   };
   const busy = S.snap.transfers.some((t) => !t.finished);
   if (!busy) return go();
@@ -956,6 +965,10 @@ function installNow() {
     modal("Há transferências em andamento", h("p", { text: "Instalar agora reinicia o RenanDrop e interrompe o que está sendo enviado ou recebido." }),
       [h("button", { class: "btn primary", text: "Esperar", onclick: () => closeModal("install") }), h("button", { class: "btn danger", text: "Instalar mesmo assim", onclick: go })]),
     () => closeModal("install"));
+}
+async function retryUpdate() {
+  await checkNow();
+  if (upd().state === "available") installNow();
 }
 function updateBlock() {
   const u = upd();

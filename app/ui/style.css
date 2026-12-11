@@ -190,6 +190,8 @@ button.chip { cursor: pointer; }
 .notice svg { color: var(--warn); }
 .notice.bad { background: color-mix(in srgb, var(--bad) 10%, var(--surface)); border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
 .notice.bad svg { color: var(--bad); }
+.notice.info { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.notice.info svg { color: var(--accent); }
 .notice .grow { flex: 1; min-width: 0; }
 .notice .btn { flex: none; }
 

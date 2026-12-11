@@ -5,7 +5,7 @@ Fonte da verdade visual: `app/ui/style.css` (variáveis em `:root`). Nativo, dis
 ## Cores (claro / escuro)
 - Fundo `--bg` #f3f4f7 / #17181c; superfície `--surface` #fff / #24262c; secundária `--surface-2`.
 - Texto `--text`, apoio `--muted`; borda `--border`. Destaque único `--accent` #2f6bff / #5d8dff.
-- Estado: `--ok` verde (rede local, ligado), `--warn` âmbar (pausa, espera, aviso), `--bad` vermelho (erro, apagar).
+- Estado: `--ok` verde (rede local, ligado), `--warn` âmbar (pausa, espera, aviso), `--bad` vermelho (erro, apagar). Aviso de versão nova é informação, não estado: usa `--accent`.
 - Tema automático pelo sistema; Claro e Escuro nos ajustes. Nunca cor fixa fora das variáveis.
 
 ## Tipos

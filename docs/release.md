@@ -14,17 +14,28 @@ Chave privada: `~/.config/RenanDrop-release/ed25519.key` (pasta 700, arquivo 600
 
 1. Consulta `https://api.github.com/repos/renanrmsantos14/RenanDrop/releases/latest` via `curl` (ao abrir, a cada 6 h e pelo botão "Procurar agora"). Ignora rascunho e pré-lançamento.
 2. A tag (`vX.Y.Z`) tem de ser **maior** que a versão em execução. Igual ou menor é descartada.
-3. Baixa o binário da plataforma (`renandrop-linux-x86_64` ou `renandrop-windows-x86_64.exe`) e o `<nome>.sig`.
+3. Baixa o binário da plataforma e o `<nome>.sig`: `renandrop-linux-x86_64`, `RenanDrop-X.Y.Z-full.nupkg` (app instalado no Windows) ou `renandrop-windows-x86_64.exe` (portátil antigo).
 4. A assinatura ed25519 (`verify_strict`) é conferida contra a chave embutida. A mensagem assinada é
    `"renandrop-update-v1\n" + versão + "\n" + nome-do-asset + "\n" + SHA-256(binário)`.
    Por isso um binário antigo assinado não passa por "versão nova", e o binário do Windows não vale no Linux.
 5. Assinatura ausente, inválida ou de outra chave: o arquivo é descartado, nada é instalado e a tela de Atualizações mostra o aviso.
-6. Instalação: Linux grava `<exe>.new` e renomeia sobre o executável (atômico, modo 755). Windows renomeia o atual para `.old`, grava o novo e, se falhar, desfaz; o `.old` é apagado na próxima abertura. Depois o app reabre (`--relaunch`, espera a instância antiga liberar a porta de controle).
+6. Instalação: no app instalado do Windows, o pacote conferido vai para `%LOCALAPPDATA%\RenanDrop\packages` e o Velopack o aplica quando o app sai, reabrindo em seguida. Linux grava `<exe>.new` e renomeia sobre o executável (atômico, modo 755). O portátil do Windows renomeia o atual para `.old`, grava o novo e, se falhar, desfaz; o `.old` é apagado na próxima abertura. Depois o app reabre (`--relaunch`, espera a instância antiga liberar a porta de controle).
 7. Há transferências em andamento: o app pergunta ("Esperar" ou "Instalar mesmo assim").
 
-Configurações > "Atualizações": versão atual, estado, "Procurar agora", "Instalar e reiniciar" e a opção "Procurar atualizações automaticamente" (padrão ligada). Desligada, só o botão procura.
+Havendo versão nova, a janela mostra o aviso "Versão X disponível" com o botão "Atualizar". Configurações > "Atualizações": versão atual, estado, "Procurar agora", "Instalar e reiniciar" e a opção "Procurar atualizações automaticamente" (padrão ligada). Desligada, só o botão procura.
 
 Em builds de desenvolvimento (`debug_assertions`) dá para trocar a origem e a chave com `RENANDROP_UPDATE_URL` (aceita `file://`) e `RENANDROP_UPDATE_PUBKEY`. Em release essas variáveis são ignoradas e só `https` é aceito.
+
+## Instalador do Windows (Velopack)
+
+`RenanDrop-win-Setup.exe` instala em `%LOCALAPPDATA%\RenanDrop` sem pedir administrador, cria o atalho no menu Iniciar e a entrada em Programas instalados. Código em `app/src/installer.rs`; pacote em `scripts/pack-windows.sh` (o `vpk` e o crate `velopack` ficam na mesma versão).
+
+- **Por cima do portátil**: a instalação encerra o RenanDrop que segura a porta de controle (o portátil) e passa a entrada `Run` e o menu de contexto para a cópia instalada. Um portátil aberto depois não os toma de volta. O `.exe` baixado pode ser apagado.
+- **Desinstalar** tira o programa, o atalho, a entrada `Run` e o menu de contexto. As configurações e o histórico (`%APPDATA%\RenanDrop`) ficam.
+- **Atualização**: o Velopack só aplica. Consultar, baixar e conferir a assinatura ed25519 continua com o app, porque o feed do Velopack (`releases.win.json`) traz só o resumo do arquivo. Por isso não há pacote de diferença nem aplicação automática ao abrir.
+- **Testar antes do release**: rótulo `instalador` no PR gera o `Setup.exe` como artefato do CI.
+
+O `renandrop-windows-x86_64.exe` segue no release para os portáteis ainda em uso continuarem atualizando.
 
 ## Gerar a chave (uma vez)
 
@@ -42,15 +53,15 @@ renandrop-cli sign   <arquivo> --key ~/.config/RenanDrop-release/ed25519.key --v
 renandrop-cli verify <arquivo> --version X.Y.Z                                                # usa a chave embutida
 ```
 
-O nome do arquivo precisa ser o nome do asset (`renandrop-linux-x86_64`, `renandrop-windows-x86_64.exe`), porque ele entra na mensagem assinada.
+O nome do arquivo precisa ser o nome do asset (`renandrop-linux-x86_64`, `renandrop-windows-x86_64.exe`, `RenanDrop-X.Y.Z-full.nupkg`), porque ele entra na mensagem assinada.
 
 ## Publicar
 
 A versão do app é a de `app/version.json`. Quem sobe é o `release.yml`, no merge: não suba à mão no PR (`scripts/build.sh --sem-bump` para compilar localmente sem mexer nela).
 
-**A. Pelo workflow** (automático: todo merge na `main` que mexe em `app/`, `core/`, `android/` ou nos `Cargo.*` sobe o PATCH, grava o commit `chore(release): versão X [skip ci]` na `main` e publica; o Android só sobe se `android/` mudou desde a última tag. Docs e CI não disparam. Para forçar uma versão: Actions > Release > Run workflow, na `main`). Compila Linux (ubuntu-22.04) e Windows, assina com o segredo, confere com a chave embutida e cria o release com `renandrop-linux-x86_64`, `.sig`, `renandrop-windows-x86_64.exe`, `.sig`, `RenanDrop.apk` (se houver keystore) e `SHA256SUMS`.
+**A. Pelo workflow** (automático: todo merge na `main` que mexe em `app/`, `core/`, `android/` ou nos `Cargo.*` sobe o PATCH, grava o commit `chore(release): versão X [skip ci]` na `main` e publica; o Android só sobe se `android/` mudou desde a última tag. Docs e CI não disparam. Para forçar uma versão: Actions > Release > Run workflow, na `main`). Compila Linux (ubuntu-22.04) e Windows, assina com o segredo, confere com a chave embutida e cria o release com `renandrop-linux-x86_64`, `.sig`, `renandrop-windows-x86_64.exe`, `.sig`, `RenanDrop-win-Setup.exe`, `RenanDrop-X.Y.Z-full.nupkg`, `.sig`, `releases.win.json`, `RenanDrop.apk` (se houver keystore) e `SHA256SUMS`.
 
-**B. À mão** (assina e confere só o Linux; para `--publicar` é obrigatório informar `RENANDROP_WIN_EXE`, senão os apps do Windows mostram erro de atualização; o APK é opcional):
+**B. À mão** (assina e confere só o Linux; para `--publicar` é obrigatório informar `RENANDROP_WIN_EXE` e `RENANDROP_WIN_PACOTE`, senão os apps do Windows mostram erro de atualização; o APK é opcional):
 
 ```bash
 scripts/build.sh              # sobe o PATCH e compila

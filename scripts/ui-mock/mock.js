@@ -5,7 +5,7 @@ const now = Date.now();
 const snap = {
   id: "me", port: 47821, tailscale: q.get("ts") || "ok", pending: [],
   version: { version: "0.0.9", built: "2026-12-08T11:30:00Z" },
-  update: { state: q.get("upd") === "1" ? "available" : "idle", version: "0.0.10" },
+  update: { state: { 1: "available", 2: "installing" }[q.get("upd")] || "idle", version: "0.0.10" },
   settings: {
     device_name: "Notebook do Renan", port: 0, recv_dir: "/home/renan/Downloads/RenanDrop", auto_accept: false,
     lanes: 4, autostart: true, notifications: true, theme: q.get("theme") || "auto", tailscale: true,

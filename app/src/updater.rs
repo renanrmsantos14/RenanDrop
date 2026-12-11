@@ -222,21 +222,27 @@ pub fn cleanup_old(exe: &Path, tries: u32) {
     }
 }
 
-/// Abre o executável novo com os mesmos argumentos do atual (menos `--send`, `--hidden` e `--relaunch`).
+/// Argumentos para reabrir o app igual (menos `--send`, `--hidden` e `--relaunch`).
 /// `--relaunch` faz o novo processo esperar este sair antes de assumir a instância única.
-pub fn relaunch(exe: &Path, original: &[String], hidden: bool) -> std::io::Result<()> {
-    let mut args: Vec<&str> = Vec::new();
+pub fn relaunch_args(original: &[String], hidden: bool) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
     for a in original {
         match a.as_str() {
             "--send" => break,
             "--hidden" | "--relaunch" => {}
-            a => args.push(a),
+            a => args.push(a.into()),
         }
     }
-    args.push("--relaunch");
+    args.push("--relaunch".into());
     if hidden {
-        args.push("--hidden");
+        args.push("--hidden".into());
     }
+    args
+}
+
+/// Abre o executável novo com os argumentos de `relaunch_args`.
+pub fn relaunch(exe: &Path, original: &[String], hidden: bool) -> std::io::Result<()> {
+    let args = relaunch_args(original, hidden);
     Command::new(exe)
         .args(args)
         .stdin(Stdio::null())

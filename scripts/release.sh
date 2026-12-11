@@ -4,6 +4,7 @@
 #   scripts/release.sh --publicar       idem e cria o release no GitHub (gh release create)
 # Variáveis: RENANDROP_RELEASE_KEY (padrão ~/.config/RenanDrop-release/ed25519.key),
 #            RENANDROP_WIN_EXE (caminho do .exe compilado no Windows, opcional),
+#            RENANDROP_WIN_PACOTE (pasta gerada por scripts/pack-windows.sh no Windows, opcional),
 #            RENANDROP_APK (APK já assinado, opcional).
 # A versão vem de app/version.json: rode scripts/build.sh antes (sobe o PATCH e compila).
 set -euo pipefail
@@ -28,15 +29,21 @@ rm -rf "$saida"; mkdir -p "$saida"
 cp "$bin" "$saida/renandrop-linux-x86_64"
 if [ -n "${RENANDROP_WIN_EXE:-}" ]; then cp "$RENANDROP_WIN_EXE" "$saida/renandrop-windows-x86_64.exe"
 elif [ "${1:-}" = "--publicar" ]; then echo "sem RENANDROP_WIN_EXE: os apps do Windows mostrariam erro de atualização com este release (use o workflow release.yml)"; exit 1; fi
+# O app instalado pelo Setup.exe baixa o .nupkg: sem ele, mostraria erro de atualização.
+if [ -n "${RENANDROP_WIN_PACOTE:-}" ]; then
+  cp "$RENANDROP_WIN_PACOTE/RenanDrop-$versao-full.nupkg" "$RENANDROP_WIN_PACOTE/RenanDrop-win-Setup.exe" "$RENANDROP_WIN_PACOTE/releases.win.json" "$saida/"
+elif [ "${1:-}" = "--publicar" ]; then echo "sem RENANDROP_WIN_PACOTE: os apps instalados no Windows mostrariam erro de atualização (use o workflow release.yml)"; exit 1; fi
 [ -n "${RENANDROP_APK:-}" ] && cp "$RENANDROP_APK" "$saida/RenanDrop.apk"
 
 arquivos=()
-for f in "$saida"/renandrop-*; do
+for f in "$saida"/renandrop-* "$saida"/*.nupkg; do
+  [ -f "$f" ] || continue
   "$cli" sign "$f" --key "$key" --version "$versao"
   "$cli" verify "$f" --version "$versao"
   arquivos+=("$f" "$f.sig")
 done
 [ -f "$saida/RenanDrop.apk" ] && arquivos+=("$saida/RenanDrop.apk")
+for f in "$saida/RenanDrop-win-Setup.exe" "$saida/releases.win.json"; do [ -f "$f" ] && arquivos+=("$f"); done
 sums=()
 for f in "${arquivos[@]}"; do [[ "$f" == *.sig ]] || sums+=("$(basename "$f")"); done
 (cd "$saida" && sha256sum "${sums[@]}" > SHA256SUMS)
